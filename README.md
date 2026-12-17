@@ -41,4 +41,13 @@ node --test tests/test_web_modules.mjs
 
 ## Native Android (`android/`)
 
-Open the `android/` directory in Android Studio to sync Gradle dependencies and build/run on an Android device or emulator.
+Requires JDK 17 and Android SDK Platform 35. Open the `android/` directory in Android Studio to sync Gradle dependencies and build/run on an Android device or emulator.
+
+To build the debug APK from the repository root:
+
+```powershell
+cd android
+.\gradlew.bat assembleDebug
+```
+
+GitHub Actions runs the web checks above and builds the Android debug APK on pushes and pull requests targeting `main`.
