@@ -273,6 +273,8 @@ export function hasLocalPythonBackend(loc = globalThis.location) {
   if (!loc) return false;
   const protocol = String(loc.protocol || "").toLowerCase();
   const host = String(loc.hostname || "").toLowerCase();
+  const search = String(loc.search || "");
+  if (new URLSearchParams(search).get("static") === "1") return false;
   if (protocol === "file:") return false;
   if (host.endsWith(".github.io") || host === "github.io") return false;
   return true;

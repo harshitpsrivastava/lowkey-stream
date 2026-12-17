@@ -25,7 +25,12 @@ import {
   safeExternalUrl,
   safeStorageSet
 } from "../src/utils.js";
-import { normalizeAudiusTrack, normalizeCatalogTrack } from "../src/providers.js";
+import {
+  extractYoutubeVideoId,
+  normalizeAudiusTrack,
+  normalizeCatalogTrack,
+  normalizePipedVideoItem
+} from "../src/providers.js";
 
 test("SEARCH_PLATFORMS and THEME_PRESETS integrity", () => {
   const ids = SEARCH_PLATFORMS.map((p) => p.id);
@@ -167,9 +172,30 @@ test("resolveGreetingSlotForHour strictly enforces Morning/Afternoon/Evening/Nig
   }
 });
 
-test("hasLocalPythonBackend distinguishes github.io and file:// from Python hosts", () => {
+test("hasLocalPythonBackend distinguishes github.io, ?static=1, and file:// from Python hosts", () => {
   assert.equal(hasLocalPythonBackend({ protocol: "https:", hostname: "harshitpsrivastava.github.io" }), false);
+  assert.equal(hasLocalPythonBackend({ protocol: "http:", hostname: "127.0.0.1", search: "?static=1" }), false);
   assert.equal(hasLocalPythonBackend({ protocol: "file:", hostname: "" }), false);
   assert.equal(hasLocalPythonBackend({ protocol: "http:", hostname: "127.0.0.1" }), true);
   assert.equal(hasLocalPythonBackend({ protocol: "http:", hostname: "192.168.1.25" }), true);
+});
+
+test("extractYoutubeVideoId & normalizePipedVideoItem support static YouTube mirror search", () => {
+  assert.equal(extractYoutubeVideoId("/watch?v=BddP6PYo2gs"), "BddP6PYo2gs");
+  assert.equal(extractYoutubeVideoId("https://www.youtube.com/shorts/abcDEF12345"), "abcDEF12345");
+  assert.equal(normalizePipedVideoItem({ url: "/shorts/abcDEF12345", isShort: true }), null);
+
+  const normalized = normalizePipedVideoItem({
+    url: "/watch?v=BddP6PYo2gs",
+    title: "Kesariya",
+    uploaderName: "Sony Music India",
+    uploaderUrl: "/channel/UC56gTxNs4f9xZ7Pa2i5xNzg",
+    duration: 173,
+    isShort: false
+  });
+  assert.equal(normalized.videoId, "BddP6PYo2gs");
+  assert.equal(normalized.providerId, "youtube");
+  assert.equal(normalized.duration, "2:53");
+  assert.equal(normalized.channelUrl, "https://www.youtube.com/channel/UC56gTxNs4f9xZ7Pa2i5xNzg");
+  assert.equal(normalized.artworkUrl, "https://i.ytimg.com/vi/BddP6PYo2gs/hqdefault.jpg");
 });

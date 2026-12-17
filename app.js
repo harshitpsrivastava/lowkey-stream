@@ -9,7 +9,7 @@ import {
   baseGlobalTracks,
   baseGlobalPlaylists,
   regionalPresetCatalog
-} from "./src/config.js?v=112";
+} from "./src/config.js?v=114";
 import {
   escapeHtml,
   formatDuration,
@@ -25,7 +25,7 @@ import {
   safeStorageSet,
   resolveGreetingSlotForHour,
   hasLocalPythonBackend
-} from "./src/utils.js?v=112";
+} from "./src/utils.js?v=114";
 import {
   fetchAudiusJson,
   searchAudiusTracks,
@@ -37,8 +37,9 @@ import {
   searchBridgeTracks as searchBridgeTracksRaw,
   searchOpenRadioStations,
   searchPodcastTracks as searchPodcastTracksRaw,
-  searchMusicBrainzTracks
-} from "./src/providers.js?v=112";
+  searchMusicBrainzTracks,
+  searchYoutubeViaPublicMirrors
+} from "./src/providers.js?v=114";
 
 function buildRegionScopedPlaylists(preset, selectedStyles, eraId) {
   const eraDisplay = eraId === "90s" ? "90s" : (eraId === "2000s" ? "2000s" : (eraId === "modern" ? "Latest" : ""));
@@ -3989,43 +3990,51 @@ async function searchYoutubePublic(query, limit = 8, signal) {
       });
   }
 
-  if (!hasLocalPythonBackend()) {
-    lastYoutubeFilteredBlockedCount = 0;
-    return [];
+  if (hasLocalPythonBackend()) {
+    try {
+      const localUrl = `./api/youtube/search?q=${encodeURIComponent(query)}&limit=${limit}&embeddable=${youtubeEmbeddableOnly ? "1" : "0"}`;
+      const payload = await fetchJsonWithTimeout(localUrl, signal, 8000);
+      lastYoutubeFilteredBlockedCount = Number(payload?.filteredBlockedCount) || 0;
+      const mapped = (Array.isArray(payload?.items) ? payload.items : [])
+        .filter((item) => /^[A-Za-z0-9_-]{11}$/.test(item?.videoId || ""))
+        .filter((item) => !youtubeEmbeddableOnly || (item.embeddable !== false && !blockedYoutubeVideoIds.has(item.videoId)))
+        .map((item) => {
+          if (item.embeddable === false) {
+            blockedYoutubeVideoIds.add(item.videoId);
+          }
+          return {
+            id: item.videoId,
+            videoId: item.videoId,
+            kind: "youtube",
+            title: item.title || "YouTube video",
+            artist: item.channelTitle || "YouTube",
+            channel: item.channelTitle || "YouTube",
+            channelId: item.channelId || null,
+            channelUrl: /^[A-Za-z0-9_-]+$/.test(item.channelId || "") ? `https://www.youtube.com/channel/${item.channelId}` : null,
+            album: "YouTube Music",
+            duration: item.duration || "Video",
+            artworkUrl: item.thumbnailUrl || `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
+            color: "linear-gradient(140deg,#2c1e1e,#1f2321 55%,#121312)",
+            symbol: "▶",
+            provider: "YouTube",
+            providerId: "youtube",
+            streamKind: item.embeddable === false ? "YouTube only" : "Embed-ready",
+            sourceUrl: `https://www.youtube.com/watch?v=${item.videoId}`,
+            embeddable: item.embeddable !== false,
+            redistributionAllowed: null
+          };
+        });
+      if (mapped.length || lastYoutubeFilteredBlockedCount > 0) {
+        return mapped;
+      }
+    } catch (error) {
+      if (error?.name === "AbortError") throw error;
+      // Fall through to CORS-enabled public YouTube search mirrors.
+    }
   }
 
-  const localUrl = `./api/youtube/search?q=${encodeURIComponent(query)}&limit=${limit}&embeddable=${youtubeEmbeddableOnly ? "1" : "0"}`;
-  const payload = await fetchJsonWithTimeout(localUrl, signal, 8000);
-  lastYoutubeFilteredBlockedCount = Number(payload?.filteredBlockedCount) || 0;
-  return (Array.isArray(payload?.items) ? payload.items : [])
-    .filter((item) => /^[A-Za-z0-9_-]{11}$/.test(item?.videoId || ""))
-    .filter((item) => !youtubeEmbeddableOnly || (item.embeddable !== false && !blockedYoutubeVideoIds.has(item.videoId)))
-    .map((item) => {
-      if (item.embeddable === false) {
-        blockedYoutubeVideoIds.add(item.videoId);
-      }
-      return {
-        id: item.videoId,
-        videoId: item.videoId,
-        kind: "youtube",
-        title: item.title || "YouTube video",
-        artist: item.channelTitle || "YouTube",
-        channel: item.channelTitle || "YouTube",
-        channelId: item.channelId || null,
-        channelUrl: /^[A-Za-z0-9_-]+$/.test(item.channelId || "") ? `https://www.youtube.com/channel/${item.channelId}` : null,
-        album: "YouTube Music",
-        duration: item.duration || "Video",
-        artworkUrl: item.thumbnailUrl || `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg`,
-        color: "linear-gradient(140deg,#2c1e1e,#1f2321 55%,#121312)",
-        symbol: "▶",
-        provider: "YouTube",
-        providerId: "youtube",
-        streamKind: item.embeddable === false ? "YouTube only" : "Embed-ready",
-        sourceUrl: `https://www.youtube.com/watch?v=${item.videoId}`,
-        embeddable: item.embeddable !== false,
-        redistributionAllowed: null
-      };
-    });
+  const mirrorItems = await searchYoutubeViaPublicMirrors(query, limit, signal);
+  return mirrorItems.filter((item) => !youtubeEmbeddableOnly || !blockedYoutubeVideoIds.has(item.videoId));
 }
 
 function renderYoutubeSearchResults(items) {
