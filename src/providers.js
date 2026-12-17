@@ -442,3 +442,76 @@ export async function searchMusicBrainzTracks(query, limit = 8, signal) {
     })
     .filter(Boolean);
 }
+
+export const PIPED_SEARCH_MIRRORS = [
+  "https://api.piped.private.coffee",
+  "https://pipedapi.kavin.rocks",
+  "https://pipedapi.adminforge.de",
+  "https://pipedapi.leptons.xyz"
+];
+
+export function extractYoutubeVideoId(urlOrId) {
+  const raw = String(urlOrId || "").trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(raw)) return raw;
+  const watchMatch = raw.match(/[?&]v=([A-Za-z0-9_-]{11})/);
+  if (watchMatch) return watchMatch[1];
+  const shortMatch = raw.match(/\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{11})/);
+  return shortMatch ? shortMatch[1] : "";
+}
+
+export function normalizePipedVideoItem(item) {
+  const videoId = extractYoutubeVideoId(item?.url || item?.videoId);
+  if (!videoId || item?.isShort === true) return null;
+  const channelPath = String(item?.uploaderUrl || "");
+  const channelMatch = channelPath.match(/\/channel\/([A-Za-z0-9_-]+)/);
+  const channelId = channelMatch ? channelMatch[1] : null;
+  const durationSec = Number(item?.duration);
+  return {
+    id: videoId,
+    videoId,
+    kind: "youtube",
+    title: item?.title || "YouTube video",
+    artist: item?.uploaderName || "YouTube",
+    channel: item?.uploaderName || "YouTube",
+    channelId,
+    channelUrl: channelId ? `https://www.youtube.com/channel/${channelId}` : null,
+    album: "YouTube Music",
+    duration: Number.isFinite(durationSec) && durationSec > 0 ? formatDuration(durationSec) : "Video",
+    artworkUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    color: "linear-gradient(140deg,#2c1e1e,#1f2321 55%,#121312)",
+    symbol: "▶",
+    provider: "YouTube",
+    providerId: "youtube",
+    streamKind: "YouTube · Public",
+    sourceUrl: `https://www.youtube.com/watch?v=${videoId}`,
+    embeddable: true,
+    redistributionAllowed: null
+  };
+}
+
+/**
+ * Fetches YouTube search results via CORS-enabled Piped public instances for static hosts (e.g. GitHub Pages).
+ */
+export async function searchYoutubeViaPublicMirrors(query, limit = 8, signal) {
+  const cleanQuery = String(query || "").trim();
+  if (!cleanQuery) return [];
+  for (const host of PIPED_SEARCH_MIRRORS) {
+    if (isHostCoolingDown(host)) continue;
+    try {
+      const payload = await fetchJsonWithTimeout(
+        `${host}/search?q=${encodeURIComponent(cleanQuery)}&filter=videos`,
+        signal,
+        5000
+      );
+      const items = (Array.isArray(payload?.items) ? payload.items : [])
+        .map(normalizePipedVideoItem)
+        .filter(Boolean)
+        .slice(0, limit);
+      if (items.length) return items;
+    } catch (error) {
+      if (error?.name === "AbortError") throw error;
+      markHostCooldown(host, 60000);
+    }
+  }
+  return [];
+}
