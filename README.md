@@ -50,4 +50,4 @@ cd android
 .\gradlew.bat assembleDebug
 ```
 
-GitHub Actions runs the web checks above and builds the Android debug APK on pushes and pull requests targeting `main`.
+GitHub Actions runs the web checks above and builds the Android debug APK on pushes and pull requests targeting `main`. After a successful run, download `lowkey-debug-apk` from the [CI workflow runs](https://github.com/harshitpsrivastava/lowkey-stream/actions/workflows/ci.yml). This is a debug build, not a Play Store release.
