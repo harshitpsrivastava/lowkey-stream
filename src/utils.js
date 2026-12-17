@@ -265,3 +265,15 @@ export function resolveGreetingSlotForHour(hourInput) {
     subtitle: "Quiet hours, low lights, and late-night tracks tuned for you."
   };
 }
+
+/**
+ * Returns true when running under Lowkey's Python server rather than static file/GitHub Pages hosting.
+ */
+export function hasLocalPythonBackend(loc = globalThis.location) {
+  if (!loc) return false;
+  const protocol = String(loc.protocol || "").toLowerCase();
+  const host = String(loc.hostname || "").toLowerCase();
+  if (protocol === "file:") return false;
+  if (host.endsWith(".github.io") || host === "github.io") return false;
+  return true;
+}

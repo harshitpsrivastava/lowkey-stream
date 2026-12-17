@@ -13,7 +13,8 @@ Open-source music streaming PWA and native Android Jetpack Media3 player unifyin
   - `12:00 PM – 3:59 PM`: **Good Afternoon**
   - `4:00 PM – 9:59 PM`: **Good Evening**
   - `10:00 PM – 3:59 AM`: **Night Vibes**
-- **Native Android App (`android/`):** Kotlin + Jetpack Compose UI backed by Jetpack Media3 (`PlaybackService` notification controls, Picture-in-Picture YouTube mode, `SharedPreferences` persistence, and system time-tick greeting updates).
+- **Native Android App (`android/`):** Kotlin + Jetpack Compose UI backed by Jetpack Media3 (`PlaybackService` notification controls, Picture-in-Picture YouTube mode, `SharedPreferences` persistence, standalone on-phone YouTube & open-provider search, and system time-tick greeting updates), plus an optional **PC Server (`server.py`)** toggle in Settings that never overwrites local phone preferences.
+- **Dedicated PC Server & `.exe` Packager (`pc-server/`):** Isolated launcher (`pc-server/run_pc_server.py`) with its own PC SQLite database and optional `--lan` mode, keeping PC server state completely separate from Android standalone storage.
 
 ## Quick Start (Web / PWA + Python Server)
 

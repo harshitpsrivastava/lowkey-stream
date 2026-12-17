@@ -15,6 +15,7 @@ import {
   extractUniqueCollageUrls,
   formatBytes,
   formatDuration,
+  hasLocalPythonBackend,
   interleaveSearchBuckets,
   isHostCoolingDown,
   isTrackPreviewOnly,
@@ -164,4 +165,11 @@ test("resolveGreetingSlotForHour strictly enforces Morning/Afternoon/Evening/Nig
   for (const h of [22, 23, 0, 1, 2, 3]) {
     assert.equal(resolveGreetingSlotForHour(h).period, "Night Vibes", `hour ${h}`);
   }
+});
+
+test("hasLocalPythonBackend distinguishes github.io and file:// from Python hosts", () => {
+  assert.equal(hasLocalPythonBackend({ protocol: "https:", hostname: "harshitpsrivastava.github.io" }), false);
+  assert.equal(hasLocalPythonBackend({ protocol: "file:", hostname: "" }), false);
+  assert.equal(hasLocalPythonBackend({ protocol: "http:", hostname: "127.0.0.1" }), true);
+  assert.equal(hasLocalPythonBackend({ protocol: "http:", hostname: "192.168.1.25" }), true);
 });

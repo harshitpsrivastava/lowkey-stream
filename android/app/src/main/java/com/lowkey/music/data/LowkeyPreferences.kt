@@ -12,6 +12,12 @@ import org.json.JSONObject
 class LowkeyPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("lowkey_native_prefs", Context.MODE_PRIVATE)
 
+    var usePcServer: Boolean
+        get() = prefs.getBoolean("use_pc_server", false)
+        set(value) {
+            prefs.edit().putBoolean("use_pc_server", value).apply()
+        }
+
     var serverBaseUrl: String
         get() = prefs.getString("server_base_url", "http://10.0.2.2:8000") ?: "http://10.0.2.2:8000"
         set(value) {

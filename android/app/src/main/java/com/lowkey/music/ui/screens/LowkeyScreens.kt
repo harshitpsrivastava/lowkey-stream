@@ -409,6 +409,28 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
             }
         }
 
+        if (state.usePcServer && state.pcServerMixes.isNotEmpty()) {
+            item {
+                Text("From Your PC (server.py)", color = LowkeyIce, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(state.pcServerMixes) { mix ->
+                        MixCard(
+                            mix = mix,
+                            isDeleteReady = state.deleteReadyMixId == mix.id,
+                            onClick = {
+                                if (state.deleteReadyMixId != null) viewModel.markPlaylistDeleteReady(null)
+                                else viewModel.openAndPlayMix(mix, autoPlay = true)
+                            },
+                            onLongPress = { viewModel.markPlaylistDeleteReady(mix.id) },
+                            onDelete = { viewModel.deletePlaylistMix(mix) }
+                        )
+                    }
+                }
+            }
+        }
+
         if (state.activePlaylistTracks.isNotEmpty()) {
             item {
                 Row(
@@ -793,18 +815,67 @@ private fun SettingsTab(
             }
         }
         item {
-            Text("Lowkey Server URL (PC/Emulator)", fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = serverText,
-                onValueChange = { serverText = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("e.g. http://10.0.2.2:8000 or http://192.168.x.x:8000") },
-                singleLine = true
-            )
-            Spacer(Modifier.height(6.dp))
-            Button(onClick = { viewModel.updateServerUrl(serverText) }) {
-                Text("Save Server URL")
+            Surface(shape = RoundedCornerShape(16.dp), color = LowkeyCard) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("PC Server (server.py · Optional)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            val modeLabel = when {
+                                !state.usePcServer -> "Standalone On-Phone Mode active (no PC needed)"
+                                state.pcServerConnected == true -> "Connected to PC server.py"
+                                state.pcServerConnected == false -> "PC unreachable — YouTube auto-falls back to phone"
+                                else -> "Ready to connect to PC server.py"
+                            }
+                            Text(
+                                text = modeLabel,
+                                color = when {
+                                    state.pcServerConnected == true -> LowkeyLime
+                                    state.pcServerConnected == false -> Color(0xFFFFB74D)
+                                    else -> LowkeyMuted
+                                },
+                                fontSize = 12.sp
+                            )
+                        }
+                        Switch(
+                            checked = state.usePcServer,
+                            onCheckedChange = { viewModel.toggleUsePcServer(it) }
+                        )
+                    }
+                    Text(
+                        text = "Your phone searches YouTube and open-source providers independently by default. Turn this ON only if you want to fetch extra mixes from a PC running pc-server/run_pc_server.py (your phone profile & mixes stay separate and will never be overwritten).",
+                        color = LowkeyMuted,
+                        fontSize = 11.sp
+                    )
+                    if (state.usePcServer) {
+                        OutlinedTextField(
+                            value = serverText,
+                            onValueChange = { serverText = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("PC Server URL (e.g. http://192.168.1.10:8000)") },
+                            singleLine = true
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { viewModel.updateServerUrl(serverText) },
+                                colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = Color.Black)
+                            ) {
+                                Text("Save & Connect", fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(onClick = { viewModel.fetchPcServerMixes(announce = true) }) {
+                                Text("Fetch PC Mixes", color = LowkeyIce)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

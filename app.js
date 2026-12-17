@@ -9,7 +9,7 @@ import {
   baseGlobalTracks,
   baseGlobalPlaylists,
   regionalPresetCatalog
-} from "./src/config.js?v=111";
+} from "./src/config.js?v=112";
 import {
   escapeHtml,
   formatDuration,
@@ -23,8 +23,9 @@ import {
   scheduleIdleTask,
   fetchJsonWithTimeout,
   safeStorageSet,
-  resolveGreetingSlotForHour
-} from "./src/utils.js?v=111";
+  resolveGreetingSlotForHour,
+  hasLocalPythonBackend
+} from "./src/utils.js?v=112";
 import {
   fetchAudiusJson,
   searchAudiusTracks,
@@ -37,7 +38,7 @@ import {
   searchOpenRadioStations,
   searchPodcastTracks as searchPodcastTracksRaw,
   searchMusicBrainzTracks
-} from "./src/providers.js?v=111";
+} from "./src/providers.js?v=112";
 
 function buildRegionScopedPlaylists(preset, selectedStyles, eraId) {
   const eraDisplay = eraId === "90s" ? "90s" : (eraId === "2000s" ? "2000s" : (eraId === "modern" ? "Latest" : ""));
@@ -3459,6 +3460,7 @@ function applyLocationPreferencesToUi() {
 }
 
 async function syncLocationPrefsToBackend() {
+  if (!hasLocalPythonBackend()) return;
   try {
     const response = await fetch("./api/recommendations", {
       method: "PATCH",
@@ -3511,6 +3513,10 @@ function renderRecommendedPlaylists() {
 }
 
 async function loadRecommendedPlaylists({ silent = false } = {}) {
+  if (!hasLocalPythonBackend()) {
+    renderRecommendedPlaylists();
+    return;
+  }
   try {
     const response = await fetch("./api/recommendations", { cache: "no-store" });
     if (!response.ok) return;
@@ -3536,6 +3542,7 @@ async function loadRecommendedPlaylists({ silent = false } = {}) {
 }
 
 async function recordBackendSearchEvent(query, eventType = "search", hintTrack = null) {
+  if (!hasLocalPythonBackend()) return;
   const clean = String(query || "").trim();
   if (clean.length < 2) return;
   try {
@@ -3659,6 +3666,13 @@ async function openCustomizeMixDialog() {
 }
 
 async function clearBackendTasteHistory() {
+  if (!hasLocalPythonBackend()) {
+    recommendedHomeState = null;
+    clearRecommendedPlaylistCache();
+    renderRecommendedPlaylists();
+    showToast("Cleared local mix cache.");
+    return;
+  }
   try {
     const response = await fetch("./api/search-history", { method: "DELETE" });
     if (!response.ok) throw new Error("Failed to clear history");
@@ -3973,6 +3987,11 @@ async function searchYoutubePublic(query, limit = 8, signal) {
           redistributionAllowed: null
         };
       });
+  }
+
+  if (!hasLocalPythonBackend()) {
+    lastYoutubeFilteredBlockedCount = 0;
+    return [];
   }
 
   const localUrl = `./api/youtube/search?q=${encodeURIComponent(query)}&limit=${limit}&embeddable=${youtubeEmbeddableOnly ? "1" : "0"}`;
@@ -4924,6 +4943,13 @@ customizeMixForm?.addEventListener("submit", async (event) => {
     saveLocationConfig();
     applyLocationPreferencesToUi();
     void loadSpotubeHomePlaylists();
+    if (!hasLocalPythonBackend()) {
+      clearRecommendedPlaylistCache();
+      renderRecommendedPlaylists();
+      customizeMixDialog?.close();
+      showToast("Saved regional mix preferences locally.");
+      return;
+    }
     const response = await fetch("./api/recommendations", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -6179,7 +6205,7 @@ function saveProfileName(rawName, { announce = true, syncBackend = true } = {}) 
   if (profileStatus) {
     profileStatus.textContent = `Saved as ${clean} — Home greeting updates automatically (Night vibes 10:00 PM – 4:00 AM).`;
   }
-  if (syncBackend && window.location.protocol !== "file:") {
+  if (syncBackend && hasLocalPythonBackend()) {
     fetch("./api/profile", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -6191,7 +6217,7 @@ function saveProfileName(rawName, { announce = true, syncBackend = true } = {}) 
 }
 
 async function loadBackendProfile() {
-  if (window.location.protocol === "file:") return;
+  if (!hasLocalPythonBackend()) return;
   try {
     const response = await fetch("./api/profile", { cache: "no-store" });
     if (!response.ok) return;

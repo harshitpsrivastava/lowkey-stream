@@ -17,10 +17,37 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 class SpotubeRepository(private val context: Context) {
 
+    private val embedCache = ConcurrentHashMap<String, Boolean>()
+    private val videoIdRegex = Regex("^[A-Za-z0-9_-]{11}$")
+
     private fun encode(v: String): String = URLEncoder.encode(v, "UTF-8")
+
+    private fun httpGetText(urlString: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 9_000): String {
+        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            )
+            setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+            headers.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        return try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw IllegalStateException("HTTP $code")
+            text
+        } finally {
+            conn.disconnect()
+        }
+    }
 
     private fun httpGetJson(urlString: String, timeoutMs: Int = 9_000): String {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
@@ -117,36 +144,222 @@ class SpotubeRepository(private val context: Context) {
             }
         }
 
+    suspend fun checkPcServerHealth(serverBaseUrl: String): Boolean = withContext(Dispatchers.IO) {
+        val clean = serverBaseUrl.trim().trimEnd('/')
+        if (clean.isBlank()) return@withContext false
+        runCatching {
+            val obj = JSONObject(httpGetJson("$clean/api/health", 3_000))
+            obj.optBoolean("ok", false)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Searches YouTube using standalone on-phone scraping first, or optional PC server.py when enabled
+     * (falling back cleanly to standalone on-phone search if the PC server is unreachable).
+     */
     suspend fun searchYouTubeEmbeddable(
         serverBaseUrl: String,
         query: String,
-        embeddableOnly: Boolean = true
-    ): List<YouTubeItem> =
-        withContext(Dispatchers.IO) {
-            if (serverBaseUrl.isBlank() || query.isBlank()) return@withContext emptyList()
-            val embedFlag = if (embeddableOnly) "1" else "0"
-            val obj = JSONObject(
-                httpGetJson("$serverBaseUrl/api/youtube/search?q=${encode(query)}&limit=8&embeddable=$embedFlag", 9_000)
-            )
-            val arr = obj.optJSONArray("items") ?: JSONArray()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val item = arr.optJSONObject(i) ?: continue
-                    val vid = item.optString("videoId", "")
-                    if (vid.isBlank()) continue
-                    add(
-                        YouTubeItem(
-                            videoId = vid,
-                            title = item.optString("title", "YouTube video"),
-                            channelTitle = item.optString("channelTitle", "YouTube"),
-                            duration = item.optString("duration", "Video"),
-                            thumbnailUrl = item.optString("thumbnailUrl", ""),
-                            sourceUrl = item.optString("sourceUrl", "https://www.youtube.com/watch?v=$vid")
-                        )
+        embeddableOnly: Boolean = true,
+        usePcServer: Boolean = false
+    ): List<YouTubeItem> {
+        if (query.isBlank()) return emptyList()
+        if (usePcServer && serverBaseUrl.isNotBlank()) {
+            val fromPc = runCatching {
+                searchYouTubeViaPcServer(serverBaseUrl, query, embeddableOnly)
+            }.getOrNull()
+            if (fromPc != null) return fromPc
+        }
+        return searchYouTubeStandalone(query = query, limit = 8, embeddableOnly = embeddableOnly)
+    }
+
+    private suspend fun searchYouTubeViaPcServer(
+        serverBaseUrl: String,
+        query: String,
+        embeddableOnly: Boolean
+    ): List<YouTubeItem> = withContext(Dispatchers.IO) {
+        val cleanUrl = serverBaseUrl.trim().trimEnd('/')
+        val embedFlag = if (embeddableOnly) "1" else "0"
+        val obj = JSONObject(
+            httpGetJson("$cleanUrl/api/youtube/search?q=${encode(query)}&limit=8&embeddable=$embedFlag", 7_000)
+        )
+        val arr = obj.optJSONArray("items") ?: JSONArray()
+        buildList {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val vid = item.optString("videoId", "")
+                if (vid.isBlank()) continue
+                add(
+                    YouTubeItem(
+                        videoId = vid,
+                        title = item.optString("title", "YouTube video"),
+                        channelTitle = item.optString("channelTitle", "YouTube"),
+                        duration = item.optString("duration", "Video"),
+                        thumbnailUrl = item.optString("thumbnailUrl", ""),
+                        sourceUrl = item.optString("sourceUrl", "https://www.youtube.com/watch?v=$vid")
                     )
+                )
+            }
+        }
+    }
+
+    suspend fun searchYouTubeStandalone(
+        query: String,
+        limit: Int = 8,
+        embeddableOnly: Boolean = true
+    ): List<YouTubeItem> = coroutineScope {
+        val clean = query.trim()
+        if (clean.isBlank()) return@coroutineScope emptyList()
+
+        val searchHtml = withContext(Dispatchers.IO) {
+            httpGetText(
+                urlString = "https://www.youtube.com/results?search_query=${encode(clean)}&sp=EgIQAQ%3D%3D",
+                timeoutMs = 7_500
+            )
+        }
+        val initialJson = extractYtInitialDataJson(searchHtml) ?: return@coroutineScope emptyList()
+        val initialData = runCatching { JSONObject(initialJson) }.getOrNull() ?: return@coroutineScope emptyList()
+
+        val candidates = mutableListOf<YouTubeItem>()
+        val seenIds = mutableSetOf<String>()
+        val candidateLimit = if (embeddableOnly) minOf(16, maxOf(limit * 2, 12)) else limit
+        collectVideoRenderers(initialData, seenIds, candidates, candidateLimit)
+        if (candidates.isEmpty() || !embeddableOnly) {
+            return@coroutineScope candidates.take(limit)
+        }
+
+        val checks = candidates.map { item ->
+            async(Dispatchers.IO) { item to isYouTubeVideoEmbeddable(item.videoId) }
+        }
+        val verified = checks.map { it.await() }
+            .filter { it.second }
+            .map { it.first }
+            .take(limit)
+        verified
+    }
+
+    private fun isYouTubeVideoEmbeddable(videoId: String): Boolean {
+        if (!videoIdRegex.matches(videoId)) return false
+        embedCache[videoId]?.let { return it }
+
+        val embeddable = runCatching {
+            val html = httpGetText(
+                urlString = "https://www.youtube.com/embed/$videoId?enablejsapi=1",
+                headers = mapOf("Referer" to "https://www.youtube.com/"),
+                timeoutMs = 3_500
+            )
+            val match = Regex("\"embedded_player_response\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(html)
+                ?: return@runCatching false
+            val unescaped = JSONObject("{\"v\":\"${match.groupValues[1]}\"}").optString("v", "")
+            val parsed = JSONObject(unescaped)
+            val ps = parsed.optJSONObject("previewPlayabilityStatus") ?: return@runCatching false
+            ps.optString("status") == "OK" && ps.optBoolean("playableInEmbed", false)
+        }.getOrDefault(false)
+
+        if (embedCache.size > 1500) embedCache.clear()
+        embedCache[videoId] = embeddable
+        return embeddable
+    }
+
+    private fun extractYtInitialDataJson(html: String): String? {
+        for (marker in listOf("var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData = ")) {
+            val markerIdx = html.indexOf(marker)
+            if (markerIdx < 0) continue
+            val start = html.indexOf('{', markerIdx + marker.length)
+            if (start < 0) continue
+            var depth = 0
+            var inString = false
+            var escapeNext = false
+            for (idx in start until html.length) {
+                val ch = html[idx]
+                if (escapeNext) {
+                    escapeNext = false
+                    continue
+                }
+                if (inString) {
+                    if (ch == '\\') escapeNext = true
+                    else if (ch == '"') inString = false
+                    continue
+                }
+                when (ch) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return html.substring(start, idx + 1)
+                    }
                 }
             }
         }
+        return null
+    }
+
+    private fun collectVideoRenderers(
+        node: Any?,
+        seenIds: MutableSet<String>,
+        out: MutableList<YouTubeItem>,
+        limit: Int
+    ) {
+        if (out.size >= limit || node == null) return
+        when (node) {
+            is JSONObject -> {
+                val renderer = node.optJSONObject("videoRenderer")
+                if (renderer != null) {
+                    val vid = renderer.optString("videoId", "")
+                    if (videoIdRegex.matches(vid) && vid !in seenIds) {
+                        val title = extractYtText(renderer.opt("title")).trim()
+                        if (title.isNotBlank()) {
+                            val channel = extractYtText(renderer.opt("ownerText")).ifBlank {
+                                extractYtText(renderer.opt("longBylineText"))
+                            }.trim().ifBlank { "YouTube" }
+                            val duration = extractYtText(renderer.opt("lengthText")).trim().ifBlank { "Video" }
+                            val thumbs = renderer.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                            var thumbUrl = if (thumbs != null && thumbs.length() > 0) {
+                                thumbs.optJSONObject(thumbs.length() - 1)?.optString("url", "").orEmpty()
+                            } else {
+                                "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+                            }
+                            if (thumbUrl.startsWith("//")) thumbUrl = "https:$thumbUrl"
+                            seenIds.add(vid)
+                            out.add(
+                                YouTubeItem(
+                                    videoId = vid,
+                                    title = title,
+                                    channelTitle = channel,
+                                    duration = duration,
+                                    thumbnailUrl = thumbUrl.ifBlank { "https://i.ytimg.com/vi/$vid/hqdefault.jpg" },
+                                    sourceUrl = "https://www.youtube.com/watch?v=$vid"
+                                )
+                            )
+                            if (out.size >= limit) return
+                        }
+                    }
+                }
+                val keys = node.keys()
+                while (keys.hasNext() && out.size < limit) {
+                    collectVideoRenderers(node.opt(keys.next()), seenIds, out, limit)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    if (out.size >= limit) break
+                    collectVideoRenderers(node.opt(i), seenIds, out, limit)
+                }
+            }
+        }
+    }
+
+    private fun extractYtText(obj: Any?): String {
+        if (obj !is JSONObject) return ""
+        val simple = obj.optString("simpleText", "")
+        if (simple.isNotBlank()) return simple
+        val runs = obj.optJSONArray("runs") ?: return ""
+        return buildString {
+            for (i in 0 until runs.length()) {
+                append(runs.optJSONObject(i)?.optString("text", "").orEmpty())
+            }
+        }
+    }
 
     suspend fun searchSpotubeTracks(
         query: String,

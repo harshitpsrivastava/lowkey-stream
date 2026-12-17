@@ -56,7 +56,10 @@ data class LowkeyUiState(
     val greetingSlot: GreetingSlot = GreetingSchedule.resolve(),
     val selectedStyles: List<String> = RegionCatalog.byId("IN").defaultStyles,
     val selectedEra: EraStyle = EraStyle.TWO_THOUSANDS,
+    val usePcServer: Boolean = false,
+    val pcServerConnected: Boolean? = null,
     val serverBaseUrl: String = "http://10.0.2.2:8000",
+    val pcServerMixes: List<PlaylistMix> = emptyList(),
     val recommendedMixes: List<PlaylistMix> = emptyList(),
     val regionalMoodMixes: List<PlaylistMix> = emptyList(),
     val activePlaylistName: String = "",
@@ -116,6 +119,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         val savedOffline = prefs.loadOfflineTracks()
         val savedSnapshot = prefs.loadPlaybackSnapshot()
         val savedHidden = prefs.hiddenPlaylistNames
+        val usePc = prefs.usePcServer
         val filteredRegionMixes = regionMixes.filterNot { it.name.lowercase() in savedHidden }
 
         _uiState.update {
@@ -126,7 +130,9 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 greetingSlot = GreetingSchedule.resolve(),
                 selectedStyles = styles,
                 selectedEra = era,
+                usePcServer = usePc,
                 serverBaseUrl = prefs.serverBaseUrl,
+                recommendedMixes = filteredRegionMixes.take(4),
                 regionalMoodMixes = filteredRegionMixes,
                 offlineTracks = savedOffline,
                 enabledPlatformIds = prefs.enabledPlatformIds,
@@ -142,7 +148,9 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         connectToPlaybackService()
-        refreshRecommendations()
+        if (usePc) {
+            fetchPcServerMixes(announce = false)
+        }
         startProgressTicker()
         registerPhoneTimeReceiver()
     }
@@ -310,12 +318,15 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 selectedLocation = preset,
                 selectedStyles = styles,
+                recommendedMixes = mixes.take(4),
                 regionalMoodMixes = mixes
             )
         }
-        viewModelScope.launch {
-            repo.syncLocationToServer(_uiState.value.serverBaseUrl, preset.id, styles, _uiState.value.selectedEra)
-            refreshRecommendations()
+        if (_uiState.value.usePcServer) {
+            viewModelScope.launch {
+                repo.syncLocationToServer(_uiState.value.serverBaseUrl, preset.id, styles, _uiState.value.selectedEra)
+                fetchPcServerMixes(announce = false)
+            }
         }
     }
 
@@ -331,10 +342,18 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         val hidden = _uiState.value.hiddenPlaylistNames
         val mixes = RegionCatalog.buildRegionPlaylists(_uiState.value.selectedLocation, next, _uiState.value.selectedEra)
             .filterNot { it.name.lowercase() in hidden }
-        _uiState.update { it.copy(selectedStyles = next, regionalMoodMixes = mixes) }
-        viewModelScope.launch {
-            repo.syncLocationToServer(_uiState.value.serverBaseUrl, _uiState.value.selectedLocation.id, next, _uiState.value.selectedEra)
-            refreshRecommendations()
+        _uiState.update {
+            it.copy(
+                selectedStyles = next,
+                recommendedMixes = mixes.take(4),
+                regionalMoodMixes = mixes
+            )
+        }
+        if (_uiState.value.usePcServer) {
+            viewModelScope.launch {
+                repo.syncLocationToServer(_uiState.value.serverBaseUrl, _uiState.value.selectedLocation.id, next, _uiState.value.selectedEra)
+                fetchPcServerMixes(announce = false)
+            }
         }
     }
 
@@ -343,10 +362,33 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         val hidden = _uiState.value.hiddenPlaylistNames
         val mixes = RegionCatalog.buildRegionPlaylists(_uiState.value.selectedLocation, _uiState.value.selectedStyles, era)
             .filterNot { it.name.lowercase() in hidden }
-        _uiState.update { it.copy(selectedEra = era, regionalMoodMixes = mixes) }
-        viewModelScope.launch {
-            repo.syncLocationToServer(_uiState.value.serverBaseUrl, _uiState.value.selectedLocation.id, _uiState.value.selectedStyles, era)
-            refreshRecommendations()
+        _uiState.update {
+            it.copy(
+                selectedEra = era,
+                recommendedMixes = mixes.take(4),
+                regionalMoodMixes = mixes
+            )
+        }
+        if (_uiState.value.usePcServer) {
+            viewModelScope.launch {
+                repo.syncLocationToServer(_uiState.value.serverBaseUrl, _uiState.value.selectedLocation.id, _uiState.value.selectedStyles, era)
+                fetchPcServerMixes(announce = false)
+            }
+        }
+    }
+
+    fun toggleUsePcServer(enabled: Boolean) {
+        prefs.usePcServer = enabled
+        _uiState.update {
+            it.copy(
+                usePcServer = enabled,
+                pcServerConnected = if (enabled) it.pcServerConnected else null,
+                pcServerMixes = if (enabled) it.pcServerMixes else emptyList(),
+                statusMessage = if (enabled) "PC server.py sync enabled" else "Switched to Standalone On-Phone mode"
+            )
+        }
+        if (enabled) {
+            fetchPcServerMixes(announce = true)
         }
     }
 
@@ -354,19 +396,47 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         val clean = url.trim().trimEnd('/')
         if (clean.isBlank()) return
         prefs.serverBaseUrl = clean
-        _uiState.update { it.copy(serverBaseUrl = clean, statusMessage = "Server updated to $clean") }
-        refreshRecommendations()
+        _uiState.update { it.copy(serverBaseUrl = clean, statusMessage = "PC server URL saved: $clean") }
+        if (_uiState.value.usePcServer) {
+            fetchPcServerMixes(announce = true)
+        }
+    }
+
+    fun fetchPcServerMixes(announce: Boolean = true) {
+        val url = _uiState.value.serverBaseUrl.trim().trimEnd('/')
+        if (!_uiState.value.usePcServer || url.isBlank()) return
+        viewModelScope.launch {
+            val healthy = repo.checkPcServerHealth(url)
+            if (!healthy) {
+                _uiState.update {
+                    it.copy(
+                        pcServerConnected = false,
+                        statusMessage = if (announce) "PC server.py unreachable at $url (using phone standalone)" else it.statusMessage
+                    )
+                }
+                return@launch
+            }
+            val hidden = _uiState.value.hiddenPlaylistNames
+            val serverMixes = repo.fetchRecommendedMixes(url)
+                .filterNot { it.name.lowercase() in hidden }
+                .map { it.copy(id = "pc-${it.id}", badge = "PC SERVER · ${it.badge}".take(20)) }
+            _uiState.update {
+                it.copy(
+                    pcServerConnected = true,
+                    pcServerMixes = serverMixes,
+                    statusMessage = if (announce) {
+                        if (serverMixes.isEmpty()) "Connected to PC server.py" else "Fetched ${serverMixes.size} mixes from PC server.py"
+                    } else it.statusMessage
+                )
+            }
+        }
     }
 
     fun refreshRecommendations() {
-        viewModelScope.launch {
-            val serverMixes = repo.fetchRecommendedMixes(_uiState.value.serverBaseUrl)
-            val fallbackMixes = if (serverMixes.isEmpty()) {
-                _uiState.value.regionalMoodMixes.take(4)
-            } else {
-                serverMixes
-            }
-            _uiState.update { it.copy(recommendedMixes = fallbackMixes) }
+        if (_uiState.value.usePcServer) {
+            fetchPcServerMixes(announce = false)
+        } else {
+            _uiState.update { it.copy(recommendedMixes = it.regionalMoodMixes.take(4)) }
         }
     }
 
@@ -426,13 +496,16 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                     repo.searchYouTubeEmbeddable(
                         serverBaseUrl = snapshot.serverBaseUrl,
                         query = clean,
-                        embeddableOnly = snapshot.restrictionFreeOnly
+                        embeddableOnly = snapshot.restrictionFreeOnly,
+                        usePcServer = snapshot.usePcServer
                     )
                 }.getOrDefault(emptyList())
             } else {
                 emptyList()
             }
-            repo.recordSearchEvent(snapshot.serverBaseUrl, clean, "search")
+            if (snapshot.usePcServer) {
+                repo.recordSearchEvent(snapshot.serverBaseUrl, clean, "search")
+            }
             _uiState.update {
                 it.copy(
                     searching = false,

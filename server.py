@@ -13,10 +13,11 @@ from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-HOST = "127.0.0.1"
-PORT = 8000
+HOST = os.environ.get("LOWKEY_HOST") or "127.0.0.1"
+PORT = int(os.environ.get("LOWKEY_PORT") or 8000)
+STATIC_ROOT = os.environ.get("LOWKEY_STATIC_DIR") or os.path.dirname(os.path.abspath(__file__))
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "lowkey_taste.db")
+DB_PATH = os.environ.get("LOWKEY_DB_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "lowkey_taste.db")
 DB_LOCK = threading.Lock()
 _DB_INITIALIZED = False
 YT_EMBED_CACHE = {}
@@ -1121,6 +1122,10 @@ def search_youtube_public(query, limit=8, embeddable_only=True, origin=f"http://
 
 
 class LowkeyHandler(SimpleHTTPRequestHandler):
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("directory", STATIC_ROOT)
+        super().__init__(*args, **kwargs)
+
     def end_headers(self):
         self.send_header("Cache-Control", "no-cache")
         super().end_headers()
@@ -1147,7 +1152,7 @@ class LowkeyHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/health":
-            self.send_json(HTTPStatus.OK, {"ok": True})
+            self.send_json(HTTPStatus.OK, {"ok": True, "mode": "pc-server"})
             return
 
         if parsed.path == "/api/recommendations":

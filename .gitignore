@@ -8,6 +8,9 @@ venv/
 # Runtime SQLite database & local snapshots (anchored to repo root)
 /data/
 /backup/
+/pc-server/build/
+/pc-server/dist/
+/pc-server/*.spec
 
 # Android / Gradle build & local SDK config
 android/.gradle/
