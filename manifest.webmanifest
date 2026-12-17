@@ -1,0 +1,20 @@
+{
+  "id": "./",
+  "name": "Lowkey — music for your moment",
+  "short_name": "Lowkey",
+  "description": "A little something for wherever today takes you.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#10110f",
+  "theme_color": "#10110f",
+  "icons": [
+    {
+      "src": "app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

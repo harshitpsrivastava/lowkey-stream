@@ -1,0 +1,43 @@
+# Lowkey (`lowkey-stream`)
+
+Open-source music streaming PWA and native Android Jetpack Media3 player unifying open audio providers, region-scoped playlists, offline storage, and restriction-free YouTube search.
+
+## Features
+
+- **Multi-Source Open Audio Search:** Search across Audius / Spotube streams, Internet Archive, Open Radio, Open Podcasts, MusicBrainz, Music Catalog (explicitly badged `Catalog / 30-second preview` when preview-only), Jamendo, Local library files, and restriction-free YouTube embeds.
+- **Minimalist Search Controls:** Quick toggles for **Restriction-free** playback and **30s preview** visibility alongside per-provider enable/disable switches in **Settings**.
+- **Region & Era Mixes:** Isolate Home playlists and recommendations by region (India, Global, US, UK, South Korea, Japan, Latin America), regional styles, and era (90s, 2000s, Latest Modern), paired with mood-based 2×2 artwork collages.
+- **Offline & Queue Playback:** Persistent queue ordering, offline audio caching in browser IndexedDB (`lowkey-local-library`), multi-theme dark/light palettes, and hold-to-delete playlists with Undo.
+- **Profile & Time-Aware Greeting:** Persistent profile username across restarts/SW kills with strict local-clock greeting schedules:
+  - `4:00 AM – 11:59 AM`: **Good Morning**
+  - `12:00 PM – 3:59 PM`: **Good Afternoon**
+  - `4:00 PM – 9:59 PM`: **Good Evening**
+  - `10:00 PM – 3:59 AM`: **Night Vibes**
+- **Native Android App (`android/`):** Kotlin + Jetpack Compose UI backed by Jetpack Media3 (`PlaybackService` notification controls, Picture-in-Picture YouTube mode, `SharedPreferences` persistence, and system time-tick greeting updates).
+
+## Quick Start (Web / PWA + Python Server)
+
+Requires Python 3.10+.
+
+```bash
+python server.py
+```
+
+Then open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser.
+
+## Verification & Tests
+
+```bash
+# Check synchronized web cache-busting versions
+python bump_version.py --check
+
+# Run backend API & SQLite persistence unit tests
+python -m unittest discover -s tests -v
+
+# Run modular ES helper tests (Node 20+)
+node --test tests/test_web_modules.mjs
+```
+
+## Native Android (`android/`)
+
+Open the `android/` directory in Android Studio to sync Gradle dependencies and build/run on an Android device or emulator.

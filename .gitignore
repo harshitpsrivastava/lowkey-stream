@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Runtime SQLite database & local snapshots (anchored to repo root)
+/data/
+/backup/
+
+# Android / Gradle build & local SDK config
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+.idea/
+*.iml
+
+# OS artifacts
+.DS_Store
+Thumbs.db

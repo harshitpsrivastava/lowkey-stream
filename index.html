@@ -1,0 +1,846 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <meta name="theme-color" content="#10110f" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Lowkey" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="app-icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="app-icon.svg" />
+    <title>Lowkey — music for your moment</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="preconnect" href="https://www.youtube.com" />
+    <link rel="preconnect" href="https://i.ytimg.com" />
+    <link rel="dns-prefetch" href="https://api.audius.co" />
+    <link rel="dns-prefetch" href="https://itunes.apple.com" />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <noscript><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" /></noscript>
+    <link rel="stylesheet" href="styles.css?v=111" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="#" aria-label="Lowkey home">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>lowkey</span>
+        </a>
+
+        <nav class="primary-nav" aria-label="Main navigation">
+          <a class="nav-link active" href="#home" data-page-link="home"><span class="nav-icon">⌂</span>Home</a>
+          <a class="nav-link" href="#search" data-page-link="search"><span class="nav-icon">⌕</span>Search</a>
+          <a class="nav-link" href="#discover" data-page-link="discover"><span class="nav-icon">✦</span>Discover</a>
+          <a class="nav-link" href="#library" data-page-link="library"><span class="nav-icon">▤</span>Your library</a>
+          <a class="nav-link" href="#local" data-page-link="local"><span class="nav-icon">♫</span>Local music</a>
+          <a class="nav-link" href="#settings" data-page-link="settings"><span class="nav-icon">⚙</span>Settings</a>
+        </nav>
+
+        <div class="sidebar-section">
+          <div class="section-heading">
+            <span>Your playlists</span>
+            <button class="icon-button add-playlist" aria-label="Create playlist" title="Create playlist">＋</button>
+          </div>
+          <nav class="playlist-nav" id="sidebar-playlists" aria-label="Your playlists"></nav>
+        </div>
+
+        <div class="sidebar-bottom">
+          <div class="upgrade-card">
+            <span class="upgrade-spark">✳</span>
+            <p>Make room for<br />the good stuff.</p>
+            <button class="text-button" type="button">Explore premium <span>↗</span></button>
+          </div>
+          <button class="profile-button" type="button">
+            <span class="avatar">J</span>
+            <span class="profile-copy"><strong>Jamie Parker</strong><small>Free account</small></span>
+            <span class="profile-more">···</span>
+          </button>
+        </div>
+      </aside>
+
+      <main class="main-content" id="app-main">
+        <header class="topbar">
+          <a class="topbar-brand" href="#home" aria-label="Lowkey home">
+            <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span>lowkey</span>
+          </a>
+          <div class="history-buttons" aria-label="History">
+            <button class="round-button" aria-label="Go back">‹</button>
+            <button class="round-button" aria-label="Go forward">›</button>
+          </div>
+          <search class="header-search" id="header-search" aria-label="Search music">
+            <label class="search-box" for="search-input">
+              <span aria-hidden="true">⌕</span>
+              <input id="search-input" type="text" placeholder="Search songs, artists, playlists, or local library…" autocomplete="off" aria-label="Search songs, artists, playlists, or local library" />
+              <button class="search-clear" id="clear-search-button" type="button" aria-label="Clear search" hidden>×</button>
+              <kbd>⌘ K</kbd>
+            </label>
+            <select id="search-platform-filter" class="search-platform-select" aria-label="Filter search platform" title="Choose music platform to search">
+              <option value="all">All platforms</option>
+              <option value="spotube">Spotube (All open)</option>
+              <option value="audius">Audius</option>
+              <option value="archive">Internet Archive</option>
+              <option value="radio">Open Radio</option>
+              <option value="podcasts">Open Podcasts</option>
+              <option value="musicbrainz">MusicBrainz</option>
+              <option value="catalog">Music Catalog</option>
+              <option value="jamendo">Jamendo</option>
+              <option value="youtube">YouTube</option>
+              <option value="local">Local library</option>
+            </select>
+          </search>
+          <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode"><span class="theme-toggle-icon" aria-hidden="true">☼</span></button>
+          <a class="theme-toggle settings-shortcut" href="#settings" aria-label="Settings" title="Settings">⚙</a>
+          <button class="install-button" id="install-app" type="button" hidden><span aria-hidden="true">↓</span><span class="install-label">Install app</span></button>
+        </header>
+
+        <div class="content-wrap">
+          <section class="page-view search-page-view" id="page-search" data-page="search" hidden>
+            <div class="search-minimal-bar">
+              <div class="search-scope-tags" role="group" aria-label="Search playback filters">
+                <button class="search-scope-tag search-embed-filter is-active" id="youtube-embed-filter-pill" type="button" aria-pressed="true" title="Show only YouTube videos that allow embedded playback">Restriction-free</button>
+                <button class="search-scope-tag is-active" id="preview-filter-pill" type="button" aria-pressed="true" title="Include 30-second preview tracks (turn off to hide 30s previews)">30s preview</button>
+              </div>
+              <div class="search-bar-tools">
+                <button class="see-all search-clear-all" id="search-clear-all" type="button" hidden>Clear ×</button>
+              </div>
+            </div>
+            <div class="search-empty-prompt" id="search-empty-prompt">
+              <p>Type a song, artist, playlist, radio station, podcast, or video above to search.</p>
+            </div>
+            <section class="search-results-section" id="search-results-section" aria-label="Music search results" hidden>
+              <div class="search-meta-line">
+                <h2 class="search-results-heading" id="search-results-heading">Results</h2>
+                <p class="settings-status search-inline-status" id="search-results-status" role="status" aria-live="polite"></p>
+                <a class="see-all" id="search-youtube-external" target="_blank" rel="noopener noreferrer" hidden>YouTube ↗</a>
+              </div>
+              <div class="search-playlist-results" id="search-playlist-results" hidden></div>
+              <div class="track-list search-track-list" id="search-track-results" role="list"></div>
+              <div class="search-youtube-wrap" id="search-youtube-wrap" hidden>
+                <div class="search-sub-bar">
+                  <h3>YouTube</h3>
+                  <span class="settings-status search-inline-status" id="search-youtube-status" role="status" aria-live="polite"></span>
+                </div>
+                <div class="track-list search-track-list" id="search-youtube-results" role="list"></div>
+              </div>
+            </section>
+          </section>
+
+          <section class="page-view" id="page-home" data-page="home">
+          <section class="greeting" id="home-greeting">
+            <div>
+              <p class="eyebrow" id="home-greeting-eyebrow"><span class="live-dot"></span> YOUR DAILY MIX</p>
+              <h1 id="home-greeting-heading">Good morning, Jamie<span class="sun">✳</span></h1>
+              <p class="greeting-subtitle" id="home-greeting-subtitle">A little something for wherever today takes you.</p>
+            </div>
+            <div class="date-label" id="home-date-label">TODAY</div>
+          </section>
+
+          <section class="featured" aria-label="Featured playlist">
+            <div class="feature-art cover-art cover-sunrise">
+              <span class="art-caption">a softer<br />kind of sunday</span>
+              <span class="art-orb"></span>
+              <span class="art-horizon"></span>
+            </div>
+            <div class="feature-info">
+              <span class="feature-label">MADE FOR YOU <span>✦</span></span>
+              <h2>Slow mornings,<br />soft landings.</h2>
+              <p>Ease into the day with warm sounds and nowhere to be.</p>
+              <div class="feature-meta" id="featured-meta"><span>Spotube ready</span><i></i><span>Open audio stream</span><i></i><span>Updated today</span></div>
+              <div class="feature-actions">
+                <button class="play-button feature-play" data-play="0" aria-label="Stream Slow mornings playlist"><span class="play-icon-stage is-arrow" aria-hidden="true"><svg class="play-arrow-svg" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8.5 5.4C7.7 4.9 7 5.4 7 6.3v11.4c0 .9.7 1.4 1.5.9l9.6-5.7c.8-.45.8-1.35 0-1.8L8.5 5.4z" /></svg></span></button>
+                <button class="heart-button" aria-label="Save playlist">♡</button>
+                <button class="more-button" aria-label="More options">···</button>
+              </div>
+            </div>
+            <span class="feature-index">01 <span>/ 04</span></span>
+          </section>
+
+          <section class="playlist-section recommended-home-section" id="recommended-for-you-section">
+            <div class="section-title-row">
+              <div>
+                <p class="eyebrow">JUST FOR YOU · BASED ON YOUR SEARCHES</p>
+                <h2>Recommended just for you <span>✦</span></h2>
+              </div>
+              <div class="home-playlist-actions">
+                <button class="local-add-button" id="customize-mix-button" type="button">Customize mix ✎</button>
+                <button class="see-all" id="refresh-recommended-home" type="button">Refresh ↻</button>
+              </div>
+            </div>
+            <p class="settings-status" id="recommended-home-status" role="status" aria-live="polite">Search a few songs above to build personalized playlists matching your genre and mood.</p>
+            <div class="playlist-grid" id="recommended-home-playlists"></div>
+          </section>
+
+          <section class="playlist-section">
+            <div class="section-title-row">
+              <div>
+                <p class="eyebrow">A PLACE TO START</p>
+                <h2>Made for your mood <span>↗</span></h2>
+              </div>
+              <a class="see-all" href="#library">Browse library <span>→</span></a>
+            </div>
+            <div class="playlist-grid" id="home-playlist-grid"></div>
+            <div class="home-playlist-panel" id="home-playlist-panel" hidden>
+              <div class="section-title-row home-playlist-panel-header">
+                <div>
+                  <p class="eyebrow" id="home-playlist-eyebrow">STREAMING PLAYLIST</p>
+                  <h3 id="home-playlist-title">Slow mornings</h3>
+                </div>
+                <div class="home-playlist-actions">
+                  <button class="mode-pill-button shuffle-button" type="button" data-mode-pill="shuffle" aria-label="Toggle shuffle" aria-pressed="false" title="Shuffle playback">
+                    <span class="mode-pill-dot" aria-hidden="true"></span>
+                    <span aria-hidden="true">⤨</span>
+                    <span class="mode-pill-label">Shuffle · Off</span>
+                  </button>
+                  <button class="mode-pill-button repeat-button" type="button" data-mode-pill="repeat" aria-label="Toggle repeat" aria-pressed="false" title="Repeat current song">
+                    <span class="mode-pill-dot" aria-hidden="true"></span>
+                    <span aria-hidden="true">⟳</span>
+                    <span class="mode-pill-label">Repeat · Off</span>
+                  </button>
+                  <button class="local-add-button" id="home-playlist-play-all" type="button">▶ Stream playlist</button>
+                  <button class="local-add-button local-fallback-button" id="home-playlist-close" type="button" aria-label="Close playlist view">Close</button>
+                </div>
+              </div>
+              <p class="settings-status" id="home-playlist-status" role="status" aria-live="polite"></p>
+              <div class="track-list home-playlist-tracks" id="home-playlist-tracks" role="list"></div>
+            </div>
+          </section>
+          <section class="playlist-section spotube-home-section" id="spotube-home-section">
+            <div class="section-title-row">
+              <div>
+                <p class="eyebrow">POWERED BY SPOTUBE OPEN PROVIDERS</p>
+                <h2>Stream now <span>↗</span></h2>
+              </div>
+              <button class="see-all" id="refresh-spotube-home" type="button">Refresh mixes ↻</button>
+            </div>
+            <p class="settings-status" id="spotube-home-status" role="status" aria-live="polite">Loading streamable playlists from Spotube open providers…</p>
+            <div class="playlist-grid spotube-playlist-grid" id="spotube-home-playlists"></div>
+          </section>
+          <section class="playlist-section youtube-home-section" id="youtube-home-section" hidden>
+            <div class="section-title-row">
+              <div>
+                <p class="eyebrow">PUBLIC YOUTUBE PLAYLISTS</p>
+                <h2>YouTube picks <span>↗</span></h2>
+              </div>
+            </div>
+            <p class="settings-help">Popular public playlists, not personalized account recommendations. Choose a video to watch it in Lowkey’s embedded YouTube player.</p>
+            <p class="settings-status" id="youtube-home-status" role="status" aria-live="polite"></p>
+            <div class="youtube-playlist-list" id="youtube-home-recommendations"></div>
+          </section>
+          </section>
+
+          <section class="page-view" id="page-discover" data-page="discover" hidden>
+          <section class="page-heading">
+            <p class="eyebrow" id="discover-region-eyebrow">FIND YOUR NEXT FAVORITE</p>
+            <h1>Discover</h1>
+            <p class="page-subtitle" id="discover-region-subtitle">A few good things, ready when you are.</p>
+            <p class="demo-notice" role="note">Stream tracks directly via Spotube’s open providers, search above, watch YouTube, or play your own audio in Local.</p>
+          </section>
+          <section class="tracks-section">
+            <div class="section-title-row tracks-heading">
+              <div>
+                <p class="eyebrow">A FEW GOOD THINGS</p>
+                <h2>On repeat <span>↗</span></h2>
+              </div>
+              <button class="see-all" type="button">View queue <span>→</span></button>
+            </div>
+            <div class="track-list" id="track-list" role="list"></div>
+          </section>
+          </section>
+
+          <section class="page-view" id="page-library" data-page="library" hidden>
+            <section class="page-heading">
+              <p class="eyebrow" id="library-region-eyebrow">YOUR COLLECTION, YOUR WAY</p>
+              <h1>Your library</h1>
+              <p class="page-subtitle" id="library-region-subtitle">The playlists you’ve made room for.</p>
+            </section>
+            <section class="playlist-section library-playlists">
+              <div class="section-title-row">
+                <div>
+                  <p class="eyebrow">ALL YOUR PLAYLISTS</p>
+                  <h2>Made for your mood <span>↗</span></h2>
+                </div>
+                <button class="see-all add-playlist" type="button">＋ New playlist</button>
+              </div>
+              <div class="playlist-grid" id="library-playlist-grid"></div>
+            </section>
+          </section>
+
+          <section class="page-view" id="page-local" data-page="local" hidden>
+          <section class="local-section">
+            <div class="page-heading local-page-heading">
+              <p class="eyebrow">MUSIC ON THIS DEVICE</p>
+              <h1>Local library</h1>
+              <p class="page-subtitle">Your music, in its own place. Search only your local library below.</p>
+            </div>
+            <div class="page-search-bar local-only-search" role="search" aria-label="Search Local library">
+              <label class="page-search-box" for="local-search-input">
+                <span aria-hidden="true">⌕</span>
+                <input id="local-search-input" type="text" placeholder="Search local library (files, offline downloads, streams)…" autocomplete="off" />
+                <button class="search-clear" id="local-search-clear" type="button" aria-label="Clear Local library search" hidden>×</button>
+              </label>
+            </div>
+            <div class="local-folder-block" id="local-folder-block">
+            <div class="section-title-row">
+              <div>
+                <p class="eyebrow">MUSIC FOLDER</p>
+                <h2 id="local-folder-name">Choose a music folder</h2>
+              </div>
+              <div class="local-actions">
+                <button class="local-add-button" id="choose-folder-button" type="button"><span aria-hidden="true">▣</span> Choose folder</button>
+                <button class="local-add-button" id="scan-folder-button" type="button" disabled><span aria-hidden="true">↻</span> Scan again</button>
+                <button class="local-add-button" id="import-local-button" type="button" disabled><span aria-hidden="true">＋</span> Add music here</button>
+                <button class="local-add-button local-fallback-button" id="choose-files-button" type="button"><span aria-hidden="true">＋</span> Choose audio files</button>
+              </div>
+              <input id="local-file-input" class="visually-hidden" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.oga,.flac,.opus,.aiff,.aif,.weba" multiple />
+              <input id="local-directory-input" class="visually-hidden" type="file" accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg,.oga,.flac,.opus,.aiff,.aif,.weba" webkitdirectory multiple />
+            </div>
+            <p class="local-description" id="local-folder-status">Choose a folder to scan its music. On supported browsers, imported music is copied into that same folder. Folder access is saved in this browser; music stays on your device.</p>
+            <div class="local-track-list" id="local-track-list" role="list">
+              <div class="local-empty-state"><span class="local-empty-icon">♫</span><strong>Your local library starts here</strong><span>Choose a folder to find music stored on your device.</span></div>
+            </div>
+            </div>
+            <section class="offline-downloads" id="local-offline-section" aria-labelledby="offline-downloads-title">
+              <div class="section-title-row">
+                <div>
+                  <p class="eyebrow">SAVED FOR OFFLINE</p>
+                  <h2 id="offline-downloads-title">Offline downloads</h2>
+                </div>
+                <span class="offline-count-pill" id="offline-count-pill">0 saved</span>
+              </div>
+              <p class="local-description">Tracks you download from the player, search, or playlists are stored in this browser’s offline storage so you can play them even without internet.</p>
+              <div class="local-track-list offline-track-list" id="offline-track-list" role="list">
+                <div class="empty-state">No offline downloads yet. Click ↓ on any track or in the full player to save it here.</div>
+              </div>
+            </section>
+            <section class="artist-streams" id="local-streams-section" aria-labelledby="artist-streams-title">
+              <div class="section-title-row">
+                <div>
+                  <p class="eyebrow">DIRECT AUDIO</p>
+                  <h2 id="artist-streams-title">Artist-submitted streams</h2>
+                </div>
+              </div>
+              <p class="local-description">Add an HTTPS audio stream you have permission to play. Streams are kept for this browser session only; Lowkey does not download or host them. The link provider may receive your request.</p>
+              <form class="artist-stream-form" id="artist-stream-form">
+                <label for="stream-title">TRACK TITLE<input id="stream-title" name="title" maxlength="120" required /></label>
+                <label for="stream-artist">ARTIST<input id="stream-artist" name="artist" maxlength="120" required /></label>
+                <label for="stream-audio-url">DIRECT AUDIO URL<input id="stream-audio-url" name="audioUrl" type="url" inputmode="url" placeholder="https://artist.example/track.mp3" required /></label>
+                <label for="stream-source-url">ARTIST / SOURCE PAGE (OPTIONAL)<input id="stream-source-url" name="sourceUrl" type="url" inputmode="url" placeholder="https://artist.example/music" /></label>
+                <label class="stream-permission" for="stream-permission">
+                  <input id="stream-permission" name="permission" type="checkbox" required />
+                  <span>I have permission to play this audio stream in Lowkey.</span>
+                </label>
+                <button class="local-add-button" type="submit">＋ Add stream</button>
+              </form>
+              <div class="linked-audio-list" id="linked-audio-list" role="list">
+                <div class="empty-state">No direct audio streams added for this session.</div>
+              </div>
+            </section>
+          </section>
+          </section>
+          <section class="page-view" id="page-settings" data-page="settings" hidden>
+            <section class="page-heading">
+              <p class="eyebrow">YOUR LISTENING, YOUR CHOICE</p>
+              <h1>Settings</h1>
+              <p class="page-subtitle">Choose how you want to listen and manage your app preferences.</p>
+            </section>
+            <section class="settings-options" aria-label="App settings">
+              <details class="settings-card settings-accordion" id="profile-settings-section" open>
+                <summary class="settings-summary">
+                  <span class="profile-settings-avatar" id="profile-settings-avatar" aria-hidden="true">J</span>
+                  <span class="settings-summary-copy"><small>YOUR PROFILE</small><strong>Username &amp; Greeting</strong></span>
+                  <span class="settings-connection" id="profile-connection-state">Signed in as Jamie</span>
+                  <span class="settings-chevron" aria-hidden="true">⌄</span>
+                </summary>
+                <div class="settings-accordion-body">
+                  <p class="settings-description">Set your display name for the Home greeting (Good morning, Good afternoon, Good evening, and Night vibes from 10:00 PM to 4:00 AM).</p>
+                  <form class="spotube-bridge-form" id="profile-settings-form">
+                    <label class="settings-select-label" for="profile-name-input">YOUR USERNAME</label>
+                    <div class="spotube-bridge-inputs">
+                      <input id="profile-name-input" name="profileName" maxlength="32" placeholder="Enter your name (e.g. Alex)" autocomplete="name" required />
+                      <button class="local-add-button" id="profile-save-button" type="submit">Save name</button>
+                      <button class="local-add-button local-fallback-button" id="profile-open-popup" type="button">Edit in pop-up</button>
+                    </div>
+                  </form>
+                  <p class="settings-status" id="profile-status" role="status" aria-live="polite">Your greeting updates automatically throughout the day and switches to Night vibes between 10:00 PM and 4:00 AM.</p>
+                </div>
+              </details>
+
+              <details class="settings-card settings-accordion" id="youtube-settings-section" open>
+                <summary class="settings-summary">
+                  <span class="youtube-brand-mark" aria-hidden="true">▶</span>
+                  <span class="settings-summary-copy"><small>MUSIC SERVICE</small><strong>YouTube</strong></span>
+                  <span class="settings-connection" id="youtube-connection-state">Ready · Sign-in-free search</span>
+                  <span class="settings-chevron" aria-hidden="true">⌄</span>
+                </summary>
+                <div class="settings-accordion-body">
+                  <p class="settings-description">Search YouTube music without signing in and play videos in Lowkey’s 1:1 square embedded player. Videos stay visible and all credits and rights remain with YouTube. Google sign-in below is optional for your personal playlists.</p>
+                  <p class="settings-help" id="youtube-browser-tip">For browser-level ad &amp; tracker filtering inside YouTube’s player, open Lowkey in Brave with Shields enabled or use YouTube Premium.</p>
+                  <form class="spotube-bridge-form youtube-key-form" id="youtube-api-key-form">
+                    <label class="settings-select-label" for="youtube-api-key-input">OPTIONAL YOUTUBE DATA API V3 KEY (FILTERS OUT EMBED-BLOCKED VIDEOS)</label>
+                    <div class="spotube-bridge-inputs">
+                      <input id="youtube-api-key-input" name="apiKey" type="password" placeholder="Leave blank to use Lowkey’s local search endpoint" autocomplete="off" />
+                      <button class="local-add-button" type="submit">Save key</button>
+                      <button class="local-add-button local-fallback-button" id="youtube-api-key-clear" type="button" hidden>Clear</button>
+                    </div>
+                  </form>
+                  <div class="settings-actions youtube-settings-actions">
+                    <button class="local-add-button youtube-play-button" id="youtube-connect-button" type="button" disabled>Loading Google sign-in…</button>
+                    <button class="local-add-button local-fallback-button" id="youtube-disconnect-button" type="button" hidden>Disconnect</button>
+                  </div>
+                  <p class="settings-status" id="youtube-status" role="status" aria-live="polite">Sign-in-free search is ready. Connect Google optionally to load your personal YouTube playlists.</p>
+                  <p class="settings-help" id="youtube-channel-help" hidden>Your Google sign-in worked, but YouTube could not find a channel for this account. Create or select a YouTube channel, then disconnect and sign in again. <a href="https://support.google.com/youtube/answer/1646861?hl=en" target="_blank" rel="noopener noreferrer">YouTube channel setup instructions ↗</a></p>
+                  <div class="youtube-library" id="youtube-library" hidden>
+                    <div class="section-title-row">
+                      <div>
+                        <p class="eyebrow">FROM YOUR ACCOUNT</p>
+                        <h3>Your YouTube playlists</h3>
+                      </div>
+                    </div>
+                    <div class="youtube-playlist-list" id="youtube-playlist-list"></div>
+                    <div class="youtube-playlist-tracks" id="youtube-playlist-tracks" hidden></div>
+                  </div>
+                </div>
+              </details>
+
+              <details class="settings-card settings-accordion" id="spotube-settings-section" open>
+                <summary class="settings-summary">
+                  <span class="spotube-brand-mark" aria-hidden="true">◎</span>
+                  <span class="settings-summary-copy"><small>MUSIC SERVICE</small><strong>Spotube</strong></span>
+                  <span class="settings-connection" id="spotube-connection-state">Connected · Open providers</span>
+                  <span class="settings-chevron" aria-hidden="true">⌄</span>
+                </summary>
+                <div class="settings-accordion-body">
+                  <p class="settings-description">Powered by <a href="https://github.com/team-spotube/spotube" target="_blank" rel="noopener noreferrer">Spotube</a>’s open, plugin-style architecture — no Spotify account or Premium subscription required. Metadata catalogs and audio streams are resolved across open providers.</p>
+                  <div class="spotube-config-row">
+                    <label class="settings-select-label" for="spotube-provider-select">ACTIVE STREAMING PROVIDER</label>
+                    <select id="spotube-provider-select" class="settings-select">
+                      <option value="hybrid">All open providers (Audius, Internet Archive + Catalog)</option>
+                      <option value="audius">Audius only (Full-length open audio streams)</option>
+                      <option value="archive">Internet Archive only (Full-length open audio)</option>
+                      <option value="catalog">Music Catalog only (30s previews)</option>
+                      <option value="bridge">Spotube Local Bridge (Custom HTTP endpoint)</option>
+                    </select>
+                  </div>
+                  <form class="spotube-bridge-form" id="spotube-bridge-form" hidden>
+                    <label class="settings-select-label" for="spotube-bridge-url">LOCAL SPOTUBE BRIDGE URL</label>
+                    <div class="spotube-bridge-inputs">
+                      <input id="spotube-bridge-url" name="bridgeUrl" type="url" inputmode="url" placeholder="http://127.0.0.1:4300" />
+                      <button class="local-add-button" id="spotube-connect-button" type="submit">Connect &amp; test</button>
+                    </div>
+                  </form>
+                  <form class="spotube-bridge-form" id="spotube-jamendo-form">
+                    <label class="settings-select-label" for="spotube-jamendo-input">OPTIONAL JAMENDO CLIENT ID (CC-LICENSED FULL TRACKS)</label>
+                    <div class="spotube-bridge-inputs">
+                      <input id="spotube-jamendo-input" name="jamendoClientId" type="password" placeholder="Optional Jamendo developer client_id" autocomplete="off" />
+                      <button class="local-add-button" type="submit">Save ID</button>
+                      <button class="local-add-button local-fallback-button" id="spotube-jamendo-clear" type="button" hidden>Clear</button>
+                    </div>
+                  </form>
+                  <p class="settings-status" id="spotube-status" role="status" aria-live="polite">Spotube open streaming is active. Search any track above or click any Home playlist to stream.</p>
+                  <div class="settings-actions">
+                    <a class="local-add-button provider-link" href="https://github.com/team-spotube/spotube" target="_blank" rel="noopener noreferrer">Spotube on GitHub ↗</a>
+                  </div>
+                </div>
+              </details>
+
+              <details class="settings-card settings-accordion" id="location-settings-section" open>
+                <summary class="settings-summary">
+                  <span class="settings-option-mark" aria-hidden="true">◎</span>
+                  <span class="settings-summary-copy"><small>LOCATION &amp; TASTE</small><strong>Region &amp; audio preferences</strong></span>
+                  <span class="settings-connection" id="location-connection-state">Global · All regions</span>
+                  <span class="settings-chevron" aria-hidden="true">⌄</span>
+                </summary>
+                <div class="settings-accordion-body">
+                  <p class="settings-description">Select your location to tailor Home, Discover, Your library, and your customizable “Just for you” mixes with regional music styles (such as Bollywood, Tollywood, and Bhojpuri in India) and era preferences.</p>
+                  <div class="location-settings-grid">
+                    <div>
+                      <label class="settings-select-label" for="location-select">SELECT LOCATION / REGION</label>
+                      <select id="location-select" class="settings-select">
+                        <option value="global">Global (All regions)</option>
+                        <option value="IN">India (Bollywood, Tollywood, Bhojpuri…)</option>
+                        <option value="US">United States</option>
+                        <option value="GB">United Kingdom</option>
+                        <option value="KR">South Korea (K-Pop, K-Indie)</option>
+                        <option value="JP">Japan (J-Pop, City Pop)</option>
+                        <option value="LATAM">Latin America</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="settings-select-label" for="settings-era-select">MUSIC ERA / STYLE</label>
+                      <select id="settings-era-select" class="settings-select">
+                        <option value="all">All Eras (Mixed)</option>
+                        <option value="90s">90s Classics</option>
+                        <option value="2000s">2000s Nostalgia</option>
+                        <option value="modern">Latest Modern</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="settings-regional-styles-wrap" id="settings-regional-styles-wrap" hidden>
+                    <span class="settings-select-label">REGIONAL INDUSTRIES &amp; LANGUAGES (USED IN YOUR MIXES)</span>
+                    <div class="customize-chip-grid" id="settings-regional-chips"></div>
+                  </div>
+                  <div class="settings-actions">
+                    <button class="local-add-button" id="location-customize-mix-button" type="button">Customize mix &amp; keywords ✎</button>
+                  </div>
+                  <p class="settings-status" id="location-status" role="status" aria-live="polite">Global mode is active across Home, Discover, and Library.</p>
+                </div>
+              </details>
+
+              <details class="settings-card settings-accordion" id="foss-platforms-settings-section">
+                <summary class="settings-summary">
+                  <span class="foss-brand-mark" aria-hidden="true">✦</span>
+                  <span class="settings-summary-copy"><small>FREE &amp; OPEN SOURCE</small><strong>Open-Source Music Platforms</strong></span>
+                  <span class="settings-connection" id="foss-connection-state">Active · Open catalog directory</span>
+                  <span class="settings-chevron" aria-hidden="true">⌄</span>
+                </summary>
+                <div class="settings-accordion-body">
+                  <p class="settings-description">Choose which musical platforms appear and run during search. All sources are active by default — toggle any service on or off below, or explore standalone FOSS clients from <a href="https://github.com/chayotic/Open-Source-Music-Streaming-Apps" target="_blank" rel="noopener noreferrer">Open-Source-Music-Streaming-Apps ↗</a>.</p>
+                  <div class="foss-toggle-header">
+                    <span class="settings-select-label">ACTIVE SEARCH &amp; STREAMING PLATFORMS</span>
+                    <button class="see-all" id="foss-enable-all" type="button">Enable all</button>
+                  </div>
+                  <div class="foss-toggle-grid" id="foss-toggle-grid" role="group" aria-label="Enable or disable music search platforms"></div>
+                  <span class="settings-select-label foss-directory-label">EXTERNAL FOSS CLIENT APPS</span>
+                  <div class="foss-platform-grid" id="foss-platform-grid">
+                    <a class="foss-platform-card" href="https://github.com/KRTirtho/spotube" target="_blank" rel="noopener noreferrer">
+                      <strong>Spotube ↗</strong>
+                      <small>Cross-platform FOSS client (Built into Lowkey)</small>
+                    </a>
+                    <a class="foss-platform-card" href="https://monochrome.st/" target="_blank" rel="noopener noreferrer">
+                      <strong>Monochrome ↗</strong>
+                      <small>Free &amp; open-source Web streaming app</small>
+                    </a>
+                    <a class="foss-platform-card" href="https://github.com/koiverse/ArchiveTune" target="_blank" rel="noopener noreferrer">
+                      <strong>ArchiveTune ↗</strong>
+                      <small>Open Android streaming (Internet Archive built in)</small>
+                    </a>
+                    <a class="foss-platform-card" href="https://github.com/maxrave-dev/SimpMusic" target="_blank" rel="noopener noreferrer">
+                      <strong>SimpMusic ↗</strong>
+                      <small>Open streaming client · Android, Windows, Linux, macOS</small>
+                    </a>
+                    <a class="foss-platform-card" href="https://github.com/MetrolistGroup/Metrolist" target="_blank" rel="noopener noreferrer">
+                      <strong>Metrolist ↗</strong>
+                      <small>Open YouTube Music client · Android, iOS, Desktop</small>
+                    </a>
+                    <a class="foss-platform-card" href="https://github.com/nukeop/nuclear" target="_blank" rel="noopener noreferrer">
+                      <strong>Nuclear ↗</strong>
+                      <small>Desktop FOSS streamer from free sources</small>
+                    </a>
+                    <a class="foss-platform-card" href="https://github.com/fast4x/RiPlay" target="_blank" rel="noopener noreferrer">
+                      <strong>RiPlay ↗</strong>
+                      <small>Cross-platform open streaming client</small>
+                    </a>
+                    <a class="foss-platform-card" href="https://github.com/HemantKArya/BloomeeTunes" target="_blank" rel="noopener noreferrer">
+                      <strong>BloomeeTunes ↗</strong>
+                      <small>Open-source multi-source music streaming</small>
+                    </a>
+                    <a class="foss-platform-card" href="https://github.com/staniel359/muffon" target="_blank" rel="noopener noreferrer">
+                      <strong>muffon ↗</strong>
+                      <small>Desktop multi-source open music browser</small>
+                    </a>
+                    <a class="foss-platform-card" href="https://github.com/kushagrasinghx/BitChord/" target="_blank" rel="noopener noreferrer">
+                      <strong>BitChord ↗</strong>
+                      <small>Open streaming app · Android &amp; Desktop</small>
+                    </a>
+                  </div>
+                  <div class="settings-actions">
+                    <a class="local-add-button provider-link" href="https://github.com/chayotic/Open-Source-Music-Streaming-Apps" target="_blank" rel="noopener noreferrer">Browse full FOSS list on GitHub ↗</a>
+                  </div>
+                </div>
+              </details>
+
+              <details class="settings-card settings-accordion">
+                <summary class="settings-summary">
+                  <span class="settings-option-mark" aria-hidden="true">☼</span>
+                  <span class="settings-summary-copy"><small>APP PREFERENCE</small><strong>Appearance</strong></span>
+                  <span class="settings-connection" id="theme-setting-value">Forest Lime</span>
+                  <span class="settings-chevron" aria-hidden="true">⌄</span>
+                </summary>
+                <div class="settings-accordion-body">
+                  <p class="settings-description">Choose a dark or light color palette tailored for how you listen.</p>
+                  <div class="theme-swatch-grid" id="theme-swatch-grid" role="group" aria-label="Color theme presets"></div>
+                </div>
+              </details>
+
+              <details class="settings-card settings-accordion">
+                <summary class="settings-summary">
+                  <span class="settings-option-mark" aria-hidden="true">♫</span>
+                  <span class="settings-summary-copy"><small>ON THIS DEVICE</small><strong>Local music</strong></span>
+                  <span class="settings-connection">Folder &amp; playback</span>
+                  <span class="settings-chevron" aria-hidden="true">⌄</span>
+                </summary>
+                <div class="settings-accordion-body">
+                  <p class="settings-description">Local files are played on this device and aren’t uploaded. Folder scanning and importing are available in Local music when your browser supports folder access.</p>
+                  <div class="settings-actions">
+                      <a class="local-add-button provider-link" href="#local">Open Local music options</a>
+                    </div>
+                </div>
+              </details>
+
+              <details class="settings-card settings-accordion">
+                <summary class="settings-summary">
+                  <span class="settings-option-mark" aria-hidden="true">◉</span>
+                  <span class="settings-summary-copy"><small>YOUR DATA</small><strong>Privacy &amp; storage</strong></span>
+                  <span class="settings-chevron" aria-hidden="true">⌄</span>
+                </summary>
+                <div class="settings-accordion-body">
+                  <p class="settings-description">YouTube access tokens are held in memory only and are not saved by Lowkey. Search taste history is stored locally on Lowkey’s backend so your “Recommended just for you” playlist adapts to your genres and moods. Local audio stays on your device.</p>
+                  <p class="settings-help">Disconnect YouTube to revoke the current token. Clearing search history below resets your personalized Home recommendations.</p>
+                  <div class="settings-actions">
+                    <button class="local-add-button local-fallback-button" id="settings-clear-history" type="button">Clear search history</button>
+                  </div>
+                </div>
+              </details>
+            </section>
+          </section>
+          <footer class="page-footer"><span>Made for the moments in between.</span><span>© 2024 lowkey audio</span></footer>
+        </div>
+      </main>
+    </div>
+
+    <nav class="mobile-nav" aria-label="Mobile navigation">
+      <a class="mobile-nav-link active" href="#home" data-page-link="home"><span>⌂</span>Home</a>
+      <a class="mobile-nav-link" href="#search" data-page-link="search"><span>⌕</span>Search</a>
+      <a class="mobile-nav-link" href="#discover" data-page-link="discover"><span>✦</span>Discover</a>
+      <a class="mobile-nav-link" href="#library" data-page-link="library"><span>▤</span>Library</a>
+      <a class="mobile-nav-link" href="#local" data-page-link="local"><span>♫</span>Local</a>
+    </nav>
+
+    <footer class="player-bar" aria-label="Music player">
+      <div class="now-playing">
+        <div class="mini-cover cover-art cover-peach"><span>✳</span></div>
+        <button class="now-copy player-expand-trigger" type="button" aria-label="Open full player" aria-controls="expanded-player">
+          <strong id="player-title">Bloom — the paper kites</strong>
+          <small id="player-artist">The Paper Kites</small>
+        </button>
+        <button class="mini-heart" type="button" aria-label="Like current song" aria-pressed="false">♡</button>
+      </div>
+      <div class="player-center">
+        <div class="player-controls">
+          <button class="control-button shuffle-button" type="button" aria-label="Shuffle" aria-pressed="false">⤨</button>
+          <button class="control-button skip-button is-prev" id="previous-button" type="button" aria-label="Previous track"><svg class="skip-icon-svg" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><rect x="4.5" y="5.5" width="2.6" height="13" rx="1.3" /><path d="M18.6 6.2a1.1 1.1 0 0 0-1.66-.95l-8.1 5.05a1.1 1.1 0 0 0 0 1.86l8.1 5.05a1.1 1.1 0 0 0 1.66-.95V6.2z" /></svg></button>
+          <button class="main-play" id="main-play" type="button" aria-label="Play"><span class="play-icon-stage is-arrow" aria-hidden="true"><svg class="play-arrow-svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8.5 5.4C7.7 4.9 7 5.4 7 6.3v11.4c0 .9.7 1.4 1.5.9l9.6-5.7c.8-.45.8-1.35 0-1.8L8.5 5.4z" /></svg></span></button>
+          <button class="control-button skip-button is-next" id="next-button" type="button" aria-label="Next track"><svg class="skip-icon-svg" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M5.4 6.2a1.1 1.1 0 0 1 1.66-.95l8.1 5.05a1.1 1.1 0 0 1 0 1.86l-8.1 5.05a1.1 1.1 0 0 1-1.66-.95V6.2z" /><rect x="16.9" y="5.5" width="2.6" height="13" rx="1.3" /></svg></button>
+          <button class="control-button repeat-button" type="button" aria-label="Repeat" aria-pressed="false">⟳</button>
+        </div>
+        <div class="progress-row">
+          <span class="player-current-time" id="current-time">0:00</span>
+          <input class="player-progress" id="progress" type="range" min="0" max="100" value="0" aria-label="Track progress" disabled />
+          <span class="player-duration" id="duration">3:42</span>
+        </div>
+      </div>
+      <div class="player-extras">
+        <button class="control-button queue-button" aria-label="Queue">☷</button>
+        <button class="control-button" aria-label="Connect to a device">▣</button>
+        <button class="control-button volume-mute-button" type="button" aria-label="Mute volume" aria-pressed="false" title="Click to mute / unmute"><span class="volume-icon-glyph" aria-hidden="true"></span></button>
+        <input class="volume-range player-volume" type="range" min="0" max="100" value="65" aria-label="Volume" />
+        <button class="control-button fullscreen-button" type="button" aria-label="Expand player" title="Expand player" aria-expanded="false" aria-controls="expanded-player"><svg class="expand-icon-svg" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9" /><polyline points="9 21 3 21 3 15" /><line x1="21" y1="3" x2="14" y2="10" /><line x1="3" y1="21" x2="10" y2="14" /></svg></button>
+      </div>
+    </footer>
+    <section class="expanded-player" id="expanded-player" role="dialog" aria-modal="true" aria-labelledby="expanded-player-title" hidden>
+      <div class="expanded-backdrop-media" aria-hidden="true">
+        <div class="expanded-backdrop-image cover-art cover-peach" id="expanded-backdrop-image"></div>
+        <div class="expanded-backdrop-scrim"></div>
+      </div>
+      <div class="expanded-player-header">
+        <div class="expanded-brand-group">
+          <a class="expanded-player-brand" href="#home" aria-label="Lowkey home">
+            <span aria-hidden="true">✳</span>
+            <strong>lowkey</strong>
+          </a>
+          <span class="expanded-mode-pill" id="expanded-mode-pill">Full-Screen Player</span>
+        </div>
+        <div class="expanded-header-actions">
+          <button class="expanded-pill-button" id="expanded-queue-toggle" type="button" aria-expanded="false" aria-controls="expanded-queue-panel">
+            Queue <span class="queue-count-badge" id="expanded-queue-toggle-count">0</span>
+          </button>
+          <button class="expanded-player-collapse" id="collapse-player" type="button" aria-label="Minimize player" title="Minimize to player bar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 5.75L8 10.25L12.5 5.75" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+      </div>
+      <div class="expanded-player-layout">
+        <div class="expanded-player-content">
+          <div class="expanded-cover" id="expanded-cover" hidden><span>✳</span></div>
+          <a class="youtube-open-fallback" id="youtube-open-fallback" target="_blank" rel="noopener noreferrer" hidden>
+            Video won’t play here? Open on YouTube ↗
+          </a>
+          <p class="youtube-player-status" id="youtube-player-status" role="status" aria-live="polite" hidden></p>
+          <div class="expanded-track-header">
+            <div class="expanded-track-info">
+              <p class="expanded-eyebrow">NOW PLAYING</p>
+              <h1 id="expanded-player-title">Bloom — the paper kites</h1>
+              <p id="expanded-player-artist">The Paper Kites</p>
+            </div>
+            <div class="expanded-action-row" aria-label="Track actions">
+              <button class="mini-heart expanded-heart" type="button" aria-label="Like current song" aria-pressed="false">♡</button>
+              <button class="expanded-icon-button" id="expanded-download-button" type="button" aria-label="Save track for offline listening" title="Save offline">
+                <span aria-hidden="true">↓</span>
+              </button>
+              <button class="expanded-icon-button" id="expanded-rights-button" type="button" aria-label="Credits and rights" title="Credits and rights">
+                <span aria-hidden="true">i</span>
+              </button>
+            </div>
+          </div>
+          <div class="expanded-progress-row">
+            <span class="player-current-time">0:00</span>
+            <input class="player-progress" type="range" min="0" max="100" value="0" aria-label="Track progress" disabled />
+            <span class="player-duration">3:42</span>
+          </div>
+          <div class="expanded-transport-row">
+            <div class="expanded-volume" aria-label="Volume controls">
+              <button class="control-button volume-mute-button" type="button" aria-label="Mute volume" aria-pressed="false" title="Click to mute / unmute"><span class="volume-icon-glyph" aria-hidden="true"></span></button>
+              <input class="volume-range player-volume" type="range" min="0" max="100" value="65" aria-label="Volume" />
+              <span class="volume-percent" aria-live="off">65%</span>
+            </div>
+            <div class="expanded-player-controls">
+              <button class="control-button shuffle-button" type="button" aria-label="Shuffle" aria-pressed="false">⤨</button>
+              <button class="control-button skip-button is-prev" data-player-action="previous" type="button" aria-label="Previous track"><svg class="skip-icon-svg" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="4.5" y="5.5" width="2.6" height="13" rx="1.3" /><path d="M18.6 6.2a1.1 1.1 0 0 0-1.66-.95l-8.1 5.05a1.1 1.1 0 0 0 0 1.86l8.1 5.05a1.1 1.1 0 0 0 1.66-.95V6.2z" /></svg></button>
+              <button class="main-play" data-player-action="play" type="button" aria-label="Play"><span class="play-icon-stage is-arrow" aria-hidden="true"><svg class="play-arrow-svg" viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M8.5 5.4C7.7 4.9 7 5.4 7 6.3v11.4c0 .9.7 1.4 1.5.9l9.6-5.7c.8-.45.8-1.35 0-1.8L8.5 5.4z" /></svg></span></button>
+              <button class="control-button skip-button is-next" data-player-action="next" type="button" aria-label="Next track"><svg class="skip-icon-svg" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M5.4 6.2a1.1 1.1 0 0 1 1.66-.95l8.1 5.05a1.1 1.1 0 0 1 0 1.86l-8.1 5.05a1.1 1.1 0 0 1-1.66-.95V6.2z" /><rect x="16.9" y="5.5" width="2.6" height="13" rx="1.3" /></svg></button>
+              <button class="control-button repeat-button" type="button" aria-label="Repeat" aria-pressed="false">⟳</button>
+            </div>
+            <span class="expanded-controller-note">In-app controls</span>
+          </div>
+        </div>
+
+        <aside class="expanded-queue-panel" id="expanded-queue-panel" aria-label="Playback queue" hidden>
+          <div class="expanded-queue-header">
+            <div class="expanded-queue-title-group">
+              <p class="expanded-eyebrow">UP NEXT · DRAG TO REORDER</p>
+              <h2>Queue <span class="queue-count-badge" id="expanded-queue-count">0</span></h2>
+            </div>
+            <div class="expanded-queue-header-actions">
+              <button class="expanded-pill-button" id="expanded-queue-clear" type="button">Clear</button>
+              <button class="expanded-icon-button" id="expanded-queue-close" type="button" aria-label="Close queue" title="Close queue">×</button>
+            </div>
+          </div>
+          <div class="expanded-queue-mode-row" role="group" aria-label="Queue playback modes">
+            <button class="mode-pill-button is-compact shuffle-button" type="button" data-mode-pill="shuffle" aria-label="Toggle shuffle" aria-pressed="false" title="Shuffle playback">
+              <span class="mode-pill-dot" aria-hidden="true"></span>
+              <span aria-hidden="true">⤨</span>
+              <span class="mode-pill-label">Shuffle · Off</span>
+            </button>
+            <button class="mode-pill-button is-compact repeat-button" type="button" data-mode-pill="repeat" aria-label="Toggle repeat" aria-pressed="false" title="Repeat current song">
+              <span class="mode-pill-dot" aria-hidden="true"></span>
+              <span aria-hidden="true">⟳</span>
+              <span class="mode-pill-label">Repeat · Off</span>
+            </button>
+          </div>
+          <div class="expanded-queue-list" id="expanded-queue-list" role="list">
+            <div class="empty-state">Your queue is empty. Add songs from Home, Search, or Local using ＋.</div>
+          </div>
+        </aside>
+      </div>
+    </section>
+    <div class="youtube-player-shell is-docked" id="youtube-player-shell" hidden>
+      <div class="youtube-dock-click-surface" id="youtube-dock-click-surface" aria-label="Maximize video player" role="button" tabindex="0"></div>
+      <div class="youtube-square-toolbar">
+        <button class="youtube-shell-btn" id="youtube-shell-expand" type="button" aria-label="Expand full-screen player" title="Expand full-screen player">⤢ Expand</button>
+        <button class="youtube-shell-btn" id="youtube-shell-close" type="button" aria-label="Stop YouTube video" title="Stop video">×</button>
+      </div>
+      <div class="youtube-shell-poster" id="youtube-shell-poster" aria-hidden="true">
+        <img id="youtube-shell-poster-img" alt="" referrerpolicy="no-referrer" />
+        <span class="youtube-poster-pill">Loading stream…</span>
+      </div>
+      <div class="youtube-player-container" id="youtube-player-container">
+        <div id="youtube-embedded-player"></div>
+      </div>
+      <div class="youtube-shell-error" id="youtube-shell-error" hidden>
+        <p id="youtube-shell-error-text"></p>
+        <a class="youtube-open-fallback" id="youtube-shell-fallback" target="_blank" rel="noopener noreferrer">Open on YouTube ↗</a>
+      </div>
+    </div>
+    <audio id="local-audio" preload="metadata"></audio>
+
+    <dialog class="playlist-dialog" id="playlist-dialog">
+      <form method="dialog" id="playlist-form">
+        <button class="dialog-close" type="button" id="playlist-dialog-close" aria-label="Close">×</button>
+        <span class="dialog-kicker">MAKE IT YOURS</span>
+        <h2>A new playlist<br />starts here.</h2>
+        <p>Give your collection a name or pick a mood — Lowkey will build a matching album cover collage.</p>
+        <div class="playlist-preview-wrap" id="playlist-art-preview"></div>
+        <label class="dialog-input-label" for="playlist-name">PLAYLIST NAME</label>
+        <input id="playlist-name" name="name" maxlength="32" placeholder="e.g. 2000s nostalgia, Romantic movies" required />
+        <span class="dialog-input-label customize-section-label">MOOD OR GENRE COLLAGE</span>
+        <div class="customize-chip-grid" id="playlist-mood-picker" role="group" aria-label="Playlist mood or genre">
+          <button class="customize-chip is-selected" type="button" data-playlist-mood="auto" aria-pressed="true">Auto from name</button>
+          <button class="customize-chip" type="button" data-playlist-mood="2000s" aria-pressed="false">2000s Nostalgia</button>
+          <button class="customize-chip" type="button" data-playlist-mood="romantic" aria-pressed="false">Romantic Movies</button>
+          <button class="customize-chip" type="button" data-playlist-mood="90s" aria-pressed="false">90s Classics</button>
+          <button class="customize-chip" type="button" data-playlist-mood="lofi" aria-pressed="false">Lo-Fi Chill</button>
+          <button class="customize-chip" type="button" data-playlist-mood="acoustic" aria-pressed="false">Acoustic</button>
+          <button class="customize-chip" type="button" data-playlist-mood="party" aria-pressed="false">Party &amp; Dance</button>
+          <button class="customize-chip" type="button" data-playlist-mood="night" aria-pressed="false">Late Night</button>
+        </div>
+        <button class="create-button" type="submit">Create playlist <span>→</span></button>
+      </form>
+    </dialog>
+    <dialog class="playlist-dialog profile-dialog" id="profile-dialog" aria-labelledby="profile-dialog-title">
+      <form method="dialog" id="profile-dialog-form">
+        <button class="dialog-close" type="button" id="profile-dialog-close" aria-label="Close">×</button>
+        <span class="dialog-kicker">WELCOME TO LOWKEY</span>
+        <h2 id="profile-dialog-title">What should we<br />call you?</h2>
+        <p>Your name personalizes your Morning, Afternoon, Evening, and Night vibes greetings.</p>
+        <label class="dialog-input-label" for="profile-dialog-input">YOUR USERNAME</label>
+        <input id="profile-dialog-input" name="username" maxlength="32" placeholder="e.g. Jamie, Aarav, Maya" autocomplete="name" required />
+        <div class="customize-dialog-footer">
+          <button class="local-add-button local-fallback-button" id="profile-dialog-skip" type="button">Maybe later</button>
+          <button class="create-button" type="submit">Save &amp; continue <span>→</span></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog class="playlist-dialog rights-dialog" id="rights-dialog" aria-labelledby="rights-title">
+      <form method="dialog">
+        <button class="dialog-close" aria-label="Close">×</button>
+        <span class="dialog-kicker">LOWKEY TRACK RECORD</span>
+        <h2 id="rights-title">Credits &amp; rights</h2>
+        <p class="rights-intro">Credits and source links are shown where available. A channel credit may not be the rights holder.</p>
+        <div class="rights-details" id="rights-details"></div>
+        <p class="rights-note">Attribution is not permission to redistribute. Check the original source and license before reusing a track.</p>
+      </form>
+    </dialog>
+    <dialog class="playlist-dialog customize-mix-dialog" id="customize-mix-dialog" aria-labelledby="customize-mix-title">
+      <form method="dialog" id="customize-mix-form">
+        <button class="dialog-close" type="button" id="customize-mix-close" aria-label="Close">×</button>
+        <span class="dialog-kicker">PERSONALIZED MIX · JUST FOR YOU</span>
+        <h2 id="customize-mix-title">Customize your mix</h2>
+        <p id="customize-location-summary">Tailor your recommended playlist by location, era, genre, mood, and your own keywords.</p>
+
+        <label class="dialog-input-label" for="customize-mix-title-input">PLAYLIST TITLE</label>
+        <input id="customize-mix-title-input" name="customTitle" maxlength="48" placeholder="Auto location &amp; genre title (optional)" />
+
+        <div id="customize-regional-wrap" hidden>
+          <span class="dialog-input-label customize-section-label">REGIONAL STYLES FOR YOUR LOCATION</span>
+          <div class="customize-chip-grid" id="customize-regional-chips"></div>
+        </div>
+
+        <span class="dialog-input-label customize-section-label">MUSIC ERA (90S, LATEST MODERN…)</span>
+        <div class="customize-chip-grid" id="customize-era-chips"></div>
+
+        <span class="dialog-input-label customize-section-label">PREFERRED GENRES</span>
+        <div class="customize-chip-grid" id="customize-genre-chips"></div>
+
+        <span class="dialog-input-label customize-section-label">PREFERRED MOODS</span>
+        <div class="customize-chip-grid" id="customize-mood-chips"></div>
+
+        <span class="dialog-input-label customize-section-label">KEYWORDS YOU WANT IN THIS PLAYLIST</span>
+        <div class="customize-keyword-add">
+          <input id="customize-keyword-input" type="text" maxlength="80" placeholder="e.g. bollywood lofi, 90s hits, tolywood, bhojpuri…" autocomplete="off" />
+          <button class="local-add-button" id="customize-keyword-add-btn" type="button">＋ Add</button>
+        </div>
+        <div class="customize-keywords-list" id="customize-keywords-list"></div>
+
+        <div class="customize-dialog-footer">
+          <button class="local-add-button local-fallback-button" id="customize-clear-history" type="button">Clear history</button>
+          <button class="create-button" type="submit">Save &amp; rebuild mix <span>→</span></button>
+        </div>
+      </form>
+    </dialog>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script type="module" defer src="app.js?v=111"></script>
+  </body>
+</html>
