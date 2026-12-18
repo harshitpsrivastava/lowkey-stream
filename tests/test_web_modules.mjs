@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
 
 import {
   APP_VERSION,
@@ -31,6 +33,24 @@ import {
   normalizeCatalogTrack,
   normalizePipedVideoItem
 } from "../src/providers.js";
+
+test("service worker blocks common ad and tracker hosts without blocking music providers", () => {
+  const serviceWorkerSource = readFileSync(new URL("../service-worker.js", import.meta.url), "utf8");
+  const context = {
+    URL,
+    self: {
+      location: { origin: "http://localhost" },
+      addEventListener() {}
+    }
+  };
+  vm.runInNewContext(serviceWorkerSource, context);
+
+  const isBlocked = (url) => context.isBlockedTrackingRequest({ url });
+  assert.equal(isBlocked("https://ads.example.doubleclick.net/banner.js"), true);
+  assert.equal(isBlocked("https://www.facebook.com/tr?id=123"), true);
+  assert.equal(isBlocked("https://api.audius.co/v1/tracks/search"), false);
+  assert.equal(isBlocked("https://accounts.google.com/gsi/client"), false);
+});
 
 test("SEARCH_PLATFORMS and THEME_PRESETS integrity", () => {
   const ids = SEARCH_PLATFORMS.map((p) => p.id);

@@ -10,6 +10,27 @@ const APP_SHELL = [
   "./manifest.webmanifest",
   "./app-icon.svg"
 ];
+const TRACKER_HOSTS = [
+  "doubleclick.net",
+  "googlesyndication.com",
+  "googleadservices.com",
+  "google-analytics.com",
+  "googletagmanager.com",
+  "adservice.google.com",
+  "connect.facebook.net",
+  "analytics.tiktok.com",
+  "bat.bing.com",
+  "clarity.ms",
+  "hotjar.com",
+  "segment.io"
+];
+
+function isBlockedTrackingRequest(request) {
+  const url = new URL(request.url);
+  const hostname = url.hostname.toLowerCase();
+  return TRACKER_HOSTS.some((domain) => hostname === domain || hostname.endsWith(`.${domain}`))
+    || (hostname === "www.facebook.com" && (url.pathname === "/tr" || url.pathname.startsWith("/tr/")));
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -34,6 +55,12 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
+
+  if (isBlockedTrackingRequest(request)) {
+    event.respondWith(new Response(null, { status: 204 }));
+    return;
+  }
+
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
 
   if (url.pathname.startsWith("/api/")) {
