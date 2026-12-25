@@ -1,0 +1,1842 @@
+package com.lowkey.music.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.StateFlow
+import coil.compose.AsyncImage
+import com.lowkey.music.model.PlaylistMix
+import com.lowkey.music.model.TrackItem
+import com.lowkey.music.model.YouTubeItem
+import com.lowkey.music.ui.LowkeyUiState
+import com.lowkey.music.ui.LowkeyViewModel
+import com.lowkey.music.ui.MainTab
+import com.lowkey.music.ui.theme.LowkeyBg
+import com.lowkey.music.ui.theme.LowkeyCard
+import com.lowkey.music.ui.theme.LowkeyHeroEnd
+import com.lowkey.music.ui.theme.LowkeyHeroStart
+import com.lowkey.music.ui.theme.LowkeyIce
+import com.lowkey.music.ui.theme.LowkeyIsLight
+import com.lowkey.music.ui.theme.LowkeyLime
+import com.lowkey.music.ui.theme.LowkeyLine
+import com.lowkey.music.ui.theme.LowkeyMuted
+import com.lowkey.music.ui.theme.LowkeyOnAccent
+import com.lowkey.music.ui.theme.LowkeyPlayBg
+import com.lowkey.music.ui.theme.LowkeyPlayInk
+import com.lowkey.music.ui.theme.LowkeySurface
+import com.lowkey.music.ui.theme.LowkeyText
+import com.lowkey.music.ui.theme.lowkeyThemeOptions
+import kotlin.math.abs
+
+fun formatPlaybackClock(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L) / 1000L).toInt()
+    val m = totalSec / 60
+    val s = totalSec % 60
+    return "%d:%02d".format(m, s)
+}
+
+@Composable
+fun LowkeyBrandMark(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.rotate(-10f),
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .width(3.5.dp)
+                .height(10.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(LowkeyLime)
+        )
+        Box(
+            Modifier
+                .width(3.5.dp)
+                .height(18.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(LowkeyLime)
+        )
+        Box(
+            Modifier
+                .width(3.5.dp)
+                .height(13.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(LowkeyLime)
+        )
+    }
+}
+
+@Composable
+fun LowkeyTopBar(
+    activeTab: MainTab,
+    isLightTheme: Boolean,
+    activeThemeLabel: String = "Forest Lime",
+    onBrandClick: () -> Unit,
+    onSearchClick: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onSettingsClick: () -> Unit
+) {
+    Surface(color = LowkeySurface.copy(alpha = 0.96f)) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onBrandClick)
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    LowkeyBrandMark()
+                    Text(
+                        text = "lowkey",
+                        color = LowkeyText,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 20.sp,
+                        letterSpacing = (-0.9).sp
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (activeTab != MainTab.LOCAL && activeTab != MainTab.SEARCH) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = LowkeyCard,
+                            border = BorderStroke(1.dp, LowkeyLine),
+                            modifier = Modifier.clickable(onClick = onSearchClick)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "Search",
+                                    tint = LowkeyMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text("Search", color = LowkeyMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = LowkeyCard,
+                        border = BorderStroke(1.dp, LowkeyLine),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clickable(onClick = onToggleTheme)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(LowkeyLime)
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.Palette,
+                                contentDescription = "Switch theme ($activeThemeLabel)",
+                                tint = LowkeyText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (activeTab == MainTab.SETTINGS) LowkeyLime.copy(alpha = 0.16f) else LowkeyCard,
+                        border = BorderStroke(
+                            1.dp,
+                            if (activeTab == MainTab.SETTINGS) LowkeyLime.copy(alpha = 0.5f) else LowkeyLine
+                        ),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clickable(onClick = onSettingsClick)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Settings,
+                                contentDescription = "Settings",
+                                tint = if (activeTab == MainTab.SETTINGS) LowkeyLime else LowkeyText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 1.dp, color = LowkeyLine)
+        }
+    }
+}
+
+@Composable
+fun WebPageHeading(
+    eyebrow: String,
+    title: String,
+    subtitle: String,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = eyebrow.uppercase(),
+                color = LowkeyMuted,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.3.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = title,
+                color = LowkeyText,
+                style = MaterialTheme.typography.headlineSmall,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.Bold
+            )
+            if (subtitle.isNotBlank()) {
+                Spacer(Modifier.height(3.dp))
+                Text(text = subtitle, color = LowkeyMuted, fontSize = 12.sp)
+            }
+        }
+        if (trailing != null) {
+            Spacer(Modifier.width(10.dp))
+            trailing()
+        }
+    }
+}
+
+@Composable
+fun WebSectionHeader(
+    eyebrow: String,
+    title: String,
+    accentGlyph: String = "↗",
+    actionText: String? = null,
+    onAction: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = eyebrow.uppercase(),
+                color = LowkeyMuted,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.3.sp
+            )
+            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(
+                    text = title,
+                    color = LowkeyText,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.5).sp
+                )
+                Text(text = accentGlyph, color = LowkeyMuted, fontSize = 15.sp)
+            }
+        }
+        if (actionText != null && onAction != null) {
+            Text(
+                text = actionText,
+                color = LowkeyLime,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onAction)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun SunriseArtBox(
+    caption: String,
+    modifier: Modifier = Modifier,
+    boxSize: Dp = 104.dp
+) {
+    Box(
+        modifier = modifier
+            .size(boxSize)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFFEDB88F), Color(0xFFBD795C), Color(0xFF1D312C))
+                )
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            drawCircle(
+                brush = Brush.verticalGradient(listOf(Color(0xFFF9DFAE), Color(0xFFF0AB77))),
+                radius = size.minDimension * 0.29f,
+                center = Offset(w * 0.56f, h * 0.44f)
+            )
+            val mountain = Path().apply {
+                moveTo(0f, h * 0.72f)
+                lineTo(w * 0.26f, h * 0.56f)
+                lineTo(w * 0.46f, h * 0.75f)
+                lineTo(w * 0.68f, h * 0.52f)
+                lineTo(w, h * 0.74f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+            drawPath(
+                path = mountain,
+                brush = Brush.verticalGradient(
+                    listOf(Color(0xCC2A352B), Color(0xFF17251F))
+                )
+            )
+        }
+        Text(
+            text = caption.uppercase(),
+            color = Color(0xFF3E3026),
+            fontSize = 9.sp,
+            lineHeight = 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp)
+        )
+    }
+}
+
+@Composable
+fun FeaturedHeroCard(
+    mix: PlaylistMix,
+    subtitle: String,
+    eraLabel: String,
+    onPlayClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = LowkeyCard,
+        border = BorderStroke(1.dp, LowkeyLine),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.linearGradient(listOf(LowkeyHeroStart, LowkeyHeroEnd)))
+                .padding(16.dp)
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .matchParentSize()
+                    .alpha(0.32f)
+            ) {
+                val center = Offset(this.size.width * 0.88f, this.size.height * 0.14f)
+                listOf(58f, 92f, 128f, 168f).forEach { r ->
+                    drawCircle(
+                        color = Color(0xFFD5EA9D).copy(alpha = 0.28f),
+                        radius = r,
+                        center = center,
+                        style = Stroke(width = 1.5f)
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SunriseArtBox(caption = mix.badge.ifBlank { "MADE\nFOR YOU" }, boxSize = 104.dp)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = "MADE FOR YOU ✦",
+                        color = LowkeyLime,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.4.sp
+                    )
+                    Text(
+                        text = mix.name,
+                        color = LowkeyText,
+                        fontSize = 20.sp,
+                        lineHeight = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        color = LowkeyMuted,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Spotube ready · Open audio · $eraLabel",
+                        color = LowkeyMuted,
+                        fontSize = 10.sp
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = LowkeyLime,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clickable(onClick = onPlayClick)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = "Stream ${mix.name}",
+                                    tint = LowkeyOnAccent,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Stream playlist",
+                            color = LowkeyText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable(onClick = onPlayClick)
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            text = "01 / 04",
+                            color = LowkeyMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ProceduralMixArtCanvas(mix: PlaylistMix, modifier: Modifier = Modifier) {
+    val variant = remember(mix.name, mix.badge) {
+        val seed = "${mix.name}|${mix.badge}".fold(17) { acc, ch -> acc * 31 + ch.code }
+        abs(seed) % 6
+    }
+    val gradientColors = remember(variant) {
+        when (variant) {
+            0 -> listOf(Color(0xFFD9BA84), Color(0xFF6C8165), Color(0xFF2B463D))
+            1 -> listOf(Color(0xFFABC8D0), Color(0xFF698D9C), Color(0xFF394D63))
+            2 -> listOf(Color(0xFFD88E87), Color(0xFFE9B69A), Color(0xFF68735A))
+            3 -> listOf(Color(0xFF71749E), Color(0xFFAAA5BA), Color(0xFF54475F))
+            4 -> listOf(Color(0xFFC1D574), Color(0xFF687B42), Color(0xFF374330))
+            else -> listOf(Color(0xFFDE9568), Color(0xFFC86847), Color(0xFF773D3F))
+        }
+    }
+    Box(
+        modifier = modifier.drawWithCache {
+            val baseBrush = Brush.linearGradient(gradientColors)
+            val scrimBrush = Brush.verticalGradient(listOf(Color.Transparent, Color(0x990A0C0B)))
+            val overlayPath = when (variant) {
+                0 -> Path().apply {
+                    moveTo(0f, size.height * 0.52f)
+                    lineTo(size.width * 0.52f, size.height * 0.66f)
+                    lineTo(size.width, size.height * 0.45f)
+                    lineTo(size.width, size.height)
+                    lineTo(0f, size.height)
+                    close()
+                }
+                1 -> Path().apply {
+                    moveTo(0f, size.height * 0.62f)
+                    lineTo(size.width, size.height * 0.54f)
+                    lineTo(size.width, size.height)
+                    lineTo(0f, size.height)
+                    close()
+                }
+                3 -> Path().apply {
+                    moveTo(0f, size.height * 0.58f)
+                    lineTo(size.width, size.height * 0.74f)
+                    lineTo(size.width, size.height)
+                    lineTo(0f, size.height)
+                    close()
+                }
+                else -> null
+            }
+            val ringCenter = Offset(size.width * 0.76f, size.height * 0.24f)
+            val ringStroke = Stroke(width = 1.6f)
+            onDrawBehind {
+                drawRect(brush = baseBrush)
+                when (variant) {
+                    0 -> {
+                        drawCircle(Color(0xCCF7DD9F), size.minDimension * 0.28f, Offset(size.width * 0.82f, size.height * 0.16f))
+                        overlayPath?.let { drawPath(it, Color(0xB81F332B)) }
+                    }
+                    1 -> {
+                        drawCircle(Color(0xBFEBDBB3), size.minDimension * 0.26f, Offset(size.width * 0.34f, size.height * 0.38f))
+                        overlayPath?.let { drawPath(it, Color(0xC8243540)) }
+                    }
+                    2 -> {
+                        drawCircle(Color(0xFFF0C49F), size.minDimension * 0.21f, Offset(size.width * 0.24f, size.height * 0.28f))
+                        drawCircle(Color(0xCE46503E), size.minDimension * 0.42f, Offset(size.width * 0.72f, size.height * 0.92f))
+                    }
+                    3 -> {
+                        drawCircle(Color(0xFFE6BB9D), size.minDimension * 0.24f, Offset(size.width * 0.74f, size.height * 0.28f))
+                        overlayPath?.let { drawPath(it, Color(0xCA3E3B4E)) }
+                    }
+                    else -> {
+                        drawCircle(Color(0x75FFFFFF), size.minDimension * 0.22f, ringCenter, style = ringStroke)
+                        drawCircle(Color(0x75FFFFFF), size.minDimension * 0.36f, ringCenter, style = ringStroke)
+                        drawCircle(Color(0x75FFFFFF), size.minDimension * 0.52f, ringCenter, style = ringStroke)
+                    }
+                }
+                drawRect(brush = scrimBrush)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun WebMixCard(
+    mix: PlaylistMix,
+    isDeleteReady: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit = {},
+    onDelete: () -> Unit = {}
+) {
+    Surface(
+        modifier = modifier
+            .width(166.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress),
+        shape = RoundedCornerShape(12.dp),
+        color = LowkeySurface,
+        border = BorderStroke(
+            width = if (isDeleteReady) 1.5.dp else 1.dp,
+            color = if (isDeleteReady) Color(0xFFEF4444) else LowkeyLine
+        )
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.42f)
+                    .clip(RoundedCornerShape(8.dp))
+            ) {
+                ProceduralMixArtCanvas(mix = mix, modifier = Modifier.fillMaxSize())
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xA60C0E0C),
+                    border = BorderStroke(1.dp, Color(0x28FFFFFF)),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(7.dp)
+                ) {
+                    Text(
+                        text = mix.badge.uppercase(),
+                        color = Color(0xFFF4F6EE),
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+                if (isDeleteReady) {
+                    Surface(
+                        color = Color(0xFFE03A42),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .clickable(onClick = onDelete)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Delete playlist", tint = Color.White, modifier = Modifier.size(12.dp))
+                            Text("Delete", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = CircleShape,
+                        color = LowkeyLime,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(7.dp)
+                            .size(26.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = LowkeyOnAccent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = mix.name,
+                    color = LowkeyText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = mix.subtitle,
+                    color = LowkeyMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun WebModePill(
+    label: String,
+    active: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = if (active) LowkeyLime.copy(alpha = 0.16f) else LowkeyCard,
+        border = BorderStroke(1.dp, if (active) LowkeyLime.copy(alpha = 0.55f) else LowkeyLine),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (active) LowkeyLime else LowkeyMuted.copy(alpha = 0.4f))
+            )
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (active) LowkeyLime else LowkeyMuted,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = label,
+                color = if (active) LowkeyLime else LowkeyMuted,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AppearanceSwatchGrid(
+    selectedThemeId: String,
+    onSelectTheme: (String) -> Unit
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        lowkeyThemeOptions.forEach { preset ->
+            val selected = preset.id == selectedThemeId
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (selected) LowkeyLime.copy(alpha = 0.12f) else LowkeySurface,
+                border = BorderStroke(
+                    width = if (selected) 1.5.dp else 1.dp,
+                    color = if (selected) LowkeyLime else LowkeyLine
+                ),
+                modifier = Modifier
+                    .width(156.dp)
+                    .clickable { onSelectTheme(preset.id) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy((-4).dp)) {
+                        preset.swatches.forEach { swatch ->
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                                    .border(1.dp, LowkeyLine, CircleShape)
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = preset.label,
+                            color = LowkeyText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = preset.modeLabel,
+                            color = if (selected) LowkeyLime else LowkeyMuted,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WebSettingsAccordionCard(
+    eyebrow: String,
+    title: String,
+    statusText: String,
+    leadingBadge: @Composable () -> Unit,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    trailingAction: (@Composable () -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = LowkeyCard,
+        border = BorderStroke(1.dp, LowkeyLine),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                leadingBadge()
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = eyebrow.uppercase(),
+                        color = LowkeyMuted,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.1.sp
+                    )
+                    Text(
+                        text = title,
+                        color = LowkeyText,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        text = statusText,
+                        color = LowkeyLime,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (trailingAction != null) {
+                    trailingAction()
+                }
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = LowkeyMuted,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .rotate(if (expanded) 180f else 0f)
+                )
+            }
+            if (expanded) {
+                HorizontalDivider(thickness = 1.dp, color = LowkeyLine)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WebTrackRowItem(
+    track: TrackItem,
+    isActive: Boolean,
+    isOfflineSaved: Boolean,
+    onPlay: () -> Unit,
+    onQueue: () -> Unit,
+    onDownload: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (isActive) LowkeyLime.copy(alpha = 0.12f) else LowkeySurface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isActive) LowkeyLime.copy(alpha = 0.45f) else LowkeyLine
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onPlay)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(LowkeyCard),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!track.artworkUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = track.artworkUrl,
+                        contentDescription = track.title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Icon(Icons.Filled.MusicNote, contentDescription = null, tint = LowkeyLime)
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = track.title,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isActive) LowkeyLime else LowkeyText,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = track.artist,
+                        color = LowkeyMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (track.isPreviewOnly) Color(0x2BF6C478) else LowkeyCard,
+                        border = BorderStroke(
+                            1.dp,
+                            if (track.isPreviewOnly) Color(0x66F6C478) else LowkeyLine
+                        )
+                    ) {
+                        Text(
+                            text = track.provider,
+                            color = if (track.isPreviewOnly) Color(0xFFF6C478) else LowkeyMuted,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            IconButton(onClick = onQueue, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Add to queue", tint = LowkeyMuted, modifier = Modifier.size(18.dp))
+            }
+            if (!track.isLive) {
+                IconButton(onClick = onDownload, enabled = !isOfflineSaved, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = if (isOfflineSaved) Icons.Filled.DownloadDone else Icons.Filled.Download,
+                        contentDescription = "Save offline",
+                        tint = if (isOfflineSaved) LowkeyLime else LowkeyMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun UnifiedYouTubeRowItem(
+    video: YouTubeItem,
+    isActive: Boolean,
+    onPlay: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (isActive) LowkeyLime.copy(alpha = 0.12f) else LowkeySurface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isActive) LowkeyLime.copy(alpha = 0.45f) else LowkeyLine
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onPlay)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 58.dp, height = 44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(LowkeyCard),
+                contentAlignment = Alignment.Center
+            ) {
+                if (video.thumbnailUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = video.thumbnailUrl,
+                        contentDescription = video.title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = LowkeyIce)
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = video.title,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isActive) LowkeyLime else LowkeyText,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val subtitle = listOf(video.channelTitle, video.duration)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                    Text(
+                        text = subtitle,
+                        color = LowkeyMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    val pillColor = if (video.isEmbedRestricted) Color(0x2BF6C478) else LowkeyIce.copy(alpha = 0.14f)
+                    val pillBorder = if (video.isEmbedRestricted) Color(0x66F6C478) else LowkeyIce.copy(alpha = 0.40f)
+                    val pillTextColor = if (video.isEmbedRestricted) Color(0xFFF6C478) else LowkeyIce
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = pillColor,
+                        border = BorderStroke(1.dp, pillBorder)
+                    ) {
+                        Text(
+                            text = if (video.isEmbedRestricted) "Shield Browser · Restricted" else "YouTube",
+                            color = pillTextColor,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = LowkeyCard,
+                border = BorderStroke(1.dp, LowkeyLine),
+                modifier = Modifier.size(32.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (video.isEmbedRestricted) Icons.Filled.Shield else Icons.Filled.PlayArrow,
+                        contentDescription = if (video.isEmbedRestricted) "Open in Lowkey Shield Browser" else "Play YouTube",
+                        tint = if (video.isEmbedRestricted) LowkeyLime else LowkeyIce,
+                        modifier = Modifier.size(if (video.isEmbedRestricted) 16.dp else 18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchPlatformFilterDropdown(
+    selectedPlatformId: String,
+    options: List<com.lowkey.music.model.SearchPlatformFilterOption>,
+    onSelectPlatform: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = options.firstOrNull { it.id == selectedPlatformId }?.label ?: "All platforms"
+    Box {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = if (selectedPlatformId != "all") LowkeyLime.copy(alpha = 0.16f) else LowkeySurface,
+            border = BorderStroke(
+                1.dp,
+                if (selectedPlatformId != "all") LowkeyLime.copy(alpha = 0.55f) else LowkeyLine
+            ),
+            modifier = Modifier.clickable { expanded = true }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (selectedPlatformId != "all") LowkeyLime else LowkeyMuted.copy(alpha = 0.6f))
+                )
+                Text(
+                    text = selectedLabel,
+                    color = if (selectedPlatformId != "all") LowkeyLime else LowkeyText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = "Filter by platform",
+                    tint = if (selectedPlatformId != "all") LowkeyLime else LowkeyMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = LowkeySurface
+        ) {
+            options.forEach { option ->
+                val isSelected = option.id == selectedPlatformId
+                DropdownMenuItem(
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) LowkeyLime else LowkeyMuted.copy(alpha = 0.3f))
+                            )
+                            Text(
+                                text = option.label,
+                                color = if (isSelected) LowkeyLime else LowkeyText,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 13.sp
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectPlatform(option.id)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun WebMiniPlayerBar(
+    title: String,
+    artist: String,
+    artworkUrl: String?,
+    isYouTubeActive: Boolean,
+    isYouTubeVideoVisible: Boolean = isYouTubeActive,
+    isPlaying: Boolean,
+    progressState: StateFlow<LowkeyViewModel.PlaybackProgress>,
+    onCoverPositioned: (Rect) -> Unit,
+    onOpenPlayer: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onPrev: () -> Unit
+) {
+    Surface(color = LowkeySurface) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenPlayer)
+        ) {
+            MiniProgressLine(isYouTubeActive = isYouTubeActive, progressState = progressState)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = if (isYouTubeVideoVisible) 56.dp else 42.dp, height = 42.dp)
+                        .onGloballyPositioned { onCoverPositioned(it.boundsInRoot()) }
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isYouTubeVideoVisible) Color.Black else LowkeyCard)
+                        .border(1.dp, if (isYouTubeVideoVisible) LowkeyLime.copy(alpha = 0.55f) else LowkeyLine, RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!artworkUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = artworkUrl,
+                            contentDescription = title,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Icon(Icons.Filled.MusicNote, contentDescription = null, tint = LowkeyLime)
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title.ifBlank { "Now Playing" },
+                        color = LowkeyText,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isYouTubeActive) "$artist · YouTube" else artist,
+                        color = LowkeyMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onPrev, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = LowkeyText)
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = LowkeyPlayBg,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clickable(onClick = onPlayPause)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = LowkeyPlayInk,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onNext, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = LowkeyText)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniProgressLine(
+    isYouTubeActive: Boolean,
+    progressState: StateFlow<LowkeyViewModel.PlaybackProgress>
+) {
+    val progress by progressState.collectAsState()
+    val pos = if (isYouTubeActive) progress.youtubePositionMs else progress.audioPositionMs
+    val dur = (if (isYouTubeActive) progress.youtubeDurationMs else progress.audioDurationMs).coerceAtLeast(1L)
+    val fraction = (pos.toFloat() / dur).coerceIn(0f, 1f)
+    LinearProgressIndicator(
+        progress = { fraction },
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(2.dp),
+        color = LowkeyLime,
+        trackColor = LowkeyCard
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WebExpandedPlayerOverlay(
+    state: LowkeyUiState,
+    viewModel: LowkeyViewModel,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isYouTube = state.isYouTubeActive
+    val showLiveVideo = isYouTube && state.youtubeVideoEnabled
+    val currentAudio = state.currentTrack
+    var showQueueView by remember { mutableStateOf(false) }
+
+    val overlayInk = if (showLiveVideo) Color(0xFFF4F5EF) else LowkeyText
+    val overlayMuted = if (showLiveVideo) Color(0xFFC5CEC8) else LowkeyMuted
+    val pillBg = if (showLiveVideo) Color(0x99121814) else LowkeyCard
+    val pillBorder = if (showLiveVideo) Color(0x38FFFFFF) else LowkeyLine
+    val queueCount = if (isYouTube) state.youtubeQueue.size else state.queue.size
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(Unit) { detectTapGestures { } }
+    ) {
+        if (showLiveVideo) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        if (showQueueView) {
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xE60B0F0D),
+                                    Color(0xEB0B0F0D),
+                                    Color(0xF50B0F0D)
+                                )
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                0.0f to Color(0xBA0A0C0A),
+                                0.30f to Color(0x180A0C0A),
+                                0.62f to Color(0x680A0C0A),
+                                1.0f to Color(0xF20A0C0A)
+                            )
+                        }
+                    )
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(LowkeyBg)
+            )
+            val backdropArt = state.unifiedArtworkUrl
+            if (!backdropArt.isNullOrBlank()) {
+                AsyncImage(
+                    model = backdropArt,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(0.24f),
+                    contentScale = ContentScale.Crop
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                LowkeyBg.copy(alpha = 0.72f),
+                                LowkeyBg.copy(alpha = 0.90f),
+                                LowkeyBg
+                            )
+                        )
+                    )
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LowkeyBrandMark()
+                    Text(
+                        text = "lowkey",
+                        color = overlayInk,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isYouTube) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (state.shieldConfig.shieldsEnabled) LowkeyLime.copy(alpha = 0.22f) else pillBg,
+                            border = BorderStroke(1.dp, if (state.shieldConfig.shieldsEnabled) LowkeyLime else pillBorder),
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clickable { viewModel.toggleKnownTrackerBlocking() }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Shield,
+                                    contentDescription = "Toggle Lowkey Shield (${state.blockedTrackerCount} blocked)",
+                                    tint = if (state.shieldConfig.shieldsEnabled) LowkeyLime else overlayMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (state.youtubeVideoEnabled) LowkeyLime.copy(alpha = 0.22f) else pillBg,
+                            border = BorderStroke(1.dp, if (state.youtubeVideoEnabled) LowkeyLime else pillBorder),
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clickable { viewModel.toggleYouTubeVideoMode() }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (state.youtubeVideoEnabled) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
+                                    contentDescription = if (state.youtubeVideoEnabled) "Turn off video (show thumbnail)" else "Turn on video",
+                                    tint = if (state.youtubeVideoEnabled) LowkeyLime else overlayMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (showQueueView) LowkeyLime.copy(alpha = 0.2f) else pillBg,
+                        border = BorderStroke(1.dp, if (showQueueView) LowkeyLime else pillBorder),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clickable { showQueueView = !showQueueView }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                contentDescription = "Queue ($queueCount)",
+                                tint = if (showQueueView) LowkeyLime else overlayInk,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = pillBg,
+                        border = BorderStroke(1.dp, pillBorder),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clickable(onClick = onDismiss)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "Minimize player",
+                                tint = overlayInk
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (showQueueView) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = if (isYouTube) "UP NEXT · YOUTUBE QUEUE" else "UP NEXT · ACTIVE QUEUE",
+                            color = overlayMuted,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp
+                        )
+                        Text(
+                            text = if (isYouTube) "YouTube Mix" else state.activePlaylistName.ifBlank { "Now Playing" },
+                            color = overlayInk,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (isYouTube) {
+                        TextButton(onClick = { viewModel.closeYouTubeForeground() }) {
+                            Text("Stop video", color = LowkeyLime)
+                        }
+                    } else {
+                        TextButton(onClick = { viewModel.clearQueue() }) {
+                            Text("Clear", color = LowkeyLime)
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WebModePill(
+                        label = if (state.shuffleEnabled) "Shuffle · On" else "Shuffle · Off",
+                        active = state.shuffleEnabled,
+                        icon = Icons.Filled.Shuffle,
+                        onClick = { viewModel.toggleShuffle() }
+                    )
+                    WebModePill(
+                        label = if (state.repeatEnabled) "Repeat · On" else "Repeat · Off",
+                        active = state.repeatEnabled,
+                        icon = Icons.Filled.Repeat,
+                        onClick = { viewModel.toggleRepeat() }
+                    )
+                }
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp)
+                ) {
+                    if (isYouTube) {
+                        itemsIndexed(state.youtubeQueue, key = { _, v -> "ytq:${v.videoId}" }) { idx, item ->
+                            val isActive = idx == state.youtubeQueueIndex
+                            YouTubeQueueRowItem(
+                                video = item,
+                                isActive = isActive,
+                                onClick = {
+                                    viewModel.playYouTubeAt(idx)
+                                    showQueueView = false
+                                }
+                            )
+                        }
+                    } else {
+                        itemsIndexed(state.queue, key = { idx, t -> "q:$idx:${t.id}" }) { idx, item ->
+                            val saved = state.offlineTracks.any { it.id == item.id }
+                            WebTrackRowItem(
+                                track = item,
+                                isActive = idx == state.currentQueueIndex,
+                                isOfflineSaved = saved,
+                                onPlay = { viewModel.playQueue(state.queue, idx, state.activePlaylistName, state.activePlaylistName) },
+                                onQueue = {},
+                                onDownload = { viewModel.downloadOffline(item) }
+                            )
+                        }
+                    }
+                }
+            } else if (state.hasActivePlayer) {
+                if (!showLiveVideo) {
+                    Spacer(Modifier.weight(0.4f))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        val art = state.unifiedArtworkUrl
+                        if (!art.isNullOrBlank()) {
+                            AsyncImage(
+                                model = art,
+                                contentDescription = state.unifiedTitle,
+                                modifier = Modifier
+                                    .size(236.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .border(1.dp, LowkeyLine, RoundedCornerShape(18.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            SunriseArtBox(
+                                caption = state.unifiedProvider.ifBlank { "LOWKEY AUDIO" },
+                                boxSize = 236.dp
+                            )
+                        }
+                    }
+                    Spacer(Modifier.weight(0.6f))
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "NOW PLAYING · ${state.unifiedProvider.uppercase()}",
+                            color = LowkeyLime,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp
+                        )
+                        Text(
+                            text = state.unifiedTitle,
+                            color = overlayInk,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = state.unifiedArtist,
+                            color = overlayMuted,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (isYouTube) {
+                        Surface(
+                            shape = CircleShape,
+                            color = pillBg,
+                            border = BorderStroke(1.dp, pillBorder),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clickable { viewModel.closeYouTubeForeground() }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Stop YouTube",
+                                    tint = overlayInk,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    } else if (currentAudio != null && !currentAudio.isLive) {
+                        val saved = state.offlineTracks.any { it.id == currentAudio.id }
+                        Surface(
+                            shape = CircleShape,
+                            color = LowkeyCard,
+                            border = BorderStroke(1.dp, if (saved) LowkeyLime else LowkeyLine),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clickable(enabled = !saved) { viewModel.downloadOffline(currentAudio) }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (saved) Icons.Filled.DownloadDone else Icons.Filled.Download,
+                                    contentDescription = "Save offline",
+                                    tint = if (saved) LowkeyLime else overlayInk,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val trackColors = SliderDefaults.colors(
+                    thumbColor = LowkeyLime,
+                    activeTrackColor = LowkeyLime,
+                    inactiveTrackColor = if (showLiveVideo) Color(0x44FFFFFF) else LowkeyCard
+                )
+                ExpandedSeekSlider(
+                    isYouTube = isYouTube,
+                    progressState = viewModel.progressState,
+                    overlayMuted = overlayMuted,
+                    trackColors = trackColors,
+                    onSeekTo = { viewModel.seekTo(it) }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { viewModel.toggleShuffle() }) {
+                        Icon(
+                            imageVector = Icons.Filled.Shuffle,
+                            contentDescription = if (state.shuffleEnabled) "Shuffle On" else "Shuffle Off",
+                            tint = if (state.shuffleEnabled) LowkeyLime else overlayMuted
+                        )
+                    }
+                    IconButton(onClick = { viewModel.skipPrevious() }) {
+                        Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", tint = overlayInk, modifier = Modifier.size(32.dp))
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = if (showLiveVideo) Color(0xFFF2F1E9) else LowkeyPlayBg,
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clickable { viewModel.togglePlayPause() }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (state.unifiedIsPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (state.unifiedIsPlaying) "Pause" else "Play",
+                                tint = if (showLiveVideo) Color(0xFF191A17) else LowkeyPlayInk,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = { viewModel.skipNext() }) {
+                        Icon(Icons.Filled.SkipNext, contentDescription = "Next", tint = overlayInk, modifier = Modifier.size(32.dp))
+                    }
+                    IconButton(onClick = { viewModel.toggleRepeat() }) {
+                        Icon(
+                            imageVector = Icons.Filled.Repeat,
+                            contentDescription = if (state.repeatEnabled) "Repeat On" else "Repeat Off",
+                            tint = if (state.repeatEnabled) LowkeyLime else overlayMuted
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(onClick = { viewModel.toggleMute() }, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = if (state.volume <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "Mute volume",
+                            tint = if (state.volume <= 0.01f) Color(0xFFE2877E) else overlayMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Slider(
+                        value = state.volume,
+                        onValueChange = { viewModel.setVolume(it) },
+                        modifier = Modifier.weight(1f),
+                        colors = trackColors,
+                        thumb = {
+                            Box(
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .clip(CircleShape)
+                                    .background(LowkeyLime)
+                            )
+                        },
+                        track = { sliderState ->
+                            SliderDefaults.Track(
+                                sliderState = sliderState,
+                                colors = trackColors,
+                                enabled = true,
+                                thumbTrackGapSize = 0.dp,
+                                drawStopIndicator = null,
+                                modifier = Modifier.height(4.dp)
+                            )
+                        }
+                    )
+                    Text(
+                        text = "${(state.volume * 100).toInt()}%",
+                        color = overlayMuted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.width(36.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExpandedSeekSlider(
+    isYouTube: Boolean,
+    progressState: StateFlow<LowkeyViewModel.PlaybackProgress>,
+    overlayMuted: Color,
+    trackColors: androidx.compose.material3.SliderColors,
+    onSeekTo: (Long) -> Unit
+) {
+    val progress by progressState.collectAsState()
+    val pos = if (isYouTube) progress.youtubePositionMs else progress.audioPositionMs
+    val durRaw = if (isYouTube) progress.youtubeDurationMs else progress.audioDurationMs
+    val dur = durRaw.coerceAtLeast(1L)
+    Column {
+        Slider(
+            value = (pos.toFloat() / dur).coerceIn(0f, 1f),
+            onValueChange = { fraction -> onSeekTo((fraction * dur).toLong()) },
+            colors = trackColors,
+            thumb = {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(LowkeyLime)
+                )
+            },
+            track = { sliderState ->
+                SliderDefaults.Track(
+                    sliderState = sliderState,
+                    colors = trackColors,
+                    enabled = true,
+                    thumbTrackGapSize = 0.dp,
+                    drawStopIndicator = null,
+                    modifier = Modifier.height(4.dp)
+                )
+            }
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(formatPlaybackClock(pos), color = overlayMuted, fontSize = 11.sp)
+            Text(formatPlaybackClock(durRaw), color = overlayMuted, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun YouTubeQueueRowItem(
+    video: YouTubeItem,
+    isActive: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (isActive) LowkeyLime.copy(alpha = 0.16f) else Color(0x88161C19),
+        border = BorderStroke(1.dp, if (isActive) LowkeyLime else Color(0x28FFFFFF)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AsyncImage(
+                model = video.thumbnailUrl,
+                contentDescription = video.title,
+                modifier = Modifier
+                    .size(56.dp, 38.dp)
+                    .clip(RoundedCornerShape(6.dp)),
+                contentScale = ContentScale.Crop
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = video.title,
+                    color = if (isActive) LowkeyLime else Color(0xFFF4F5EF),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${video.channelTitle} · ${video.duration}",
+                    color = Color(0xFFC5CEC8),
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}

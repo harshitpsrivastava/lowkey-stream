@@ -1,12 +1,12 @@
-const CACHE_NAME = "lowkey-shell-v114";
+const CACHE_NAME = "lowkey-shell-v117";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=114",
-  "./app.js?v=114",
-  "./src/config.js?v=114",
-  "./src/utils.js?v=114",
-  "./src/providers.js?v=114",
+  "./styles.css?v=117",
+  "./app.js?v=117",
+  "./src/config.js?v=117",
+  "./src/utils.js?v=117",
+  "./src/providers.js?v=117",
   "./manifest.webmanifest",
   "./app-icon.svg"
 ];

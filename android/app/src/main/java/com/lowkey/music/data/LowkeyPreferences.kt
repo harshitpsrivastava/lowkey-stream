@@ -1,11 +1,14 @@
 package com.lowkey.music.data
 
 import android.content.Context
+import com.lowkey.music.adblock.ShieldConfig
 import com.lowkey.music.model.EraStyle
 import com.lowkey.music.model.PlaybackSnapshot
 import com.lowkey.music.model.RegionCatalog
+import com.lowkey.music.model.SavedPlaylist
 import com.lowkey.music.model.SearchPlatformId
 import com.lowkey.music.model.TrackItem
+import com.lowkey.music.model.toStringList
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -151,6 +154,104 @@ class LowkeyPreferences(context: Context) {
         get() = prefs.getBoolean("show_preview_results", true)
         set(value) {
             prefs.edit().putBoolean("show_preview_results", value).apply()
+        }
+
+    var youtubeVideoEnabled: Boolean
+        get() = prefs.getBoolean("youtube_video_enabled", true)
+        set(value) {
+            prefs.edit().putBoolean("youtube_video_enabled", value).apply()
+        }
+
+    var appearanceThemeId: String
+        get() = prefs.getString("appearance_theme_id", "dark") ?: "dark"
+        set(value) {
+            prefs.edit().putString("appearance_theme_id", value).apply()
+        }
+
+    var blockKnownTrackers: Boolean
+        get() = prefs.getBoolean("block_known_trackers", true)
+        set(value) {
+            prefs.edit().putBoolean("block_known_trackers", value).apply()
+        }
+
+    var shieldBlockAds: Boolean
+        get() = prefs.getBoolean("shield_block_ads", true)
+        set(value) {
+            prefs.edit().putBoolean("shield_block_ads", value).apply()
+        }
+
+    var shieldYouTubeScriptlets: Boolean
+        get() = prefs.getBoolean("shield_youtube_scriptlets", true)
+        set(value) {
+            prefs.edit().putBoolean("shield_youtube_scriptlets", value).apply()
+        }
+
+    var shieldCosmeticHiding: Boolean
+        get() = prefs.getBoolean("shield_cosmetic_hiding", true)
+        set(value) {
+            prefs.edit().putBoolean("shield_cosmetic_hiding", value).apply()
+        }
+
+    var shieldBlockThirdPartyCookies: Boolean
+        get() = prefs.getBoolean("shield_block_third_party_cookies", true)
+        set(value) {
+            prefs.edit().putBoolean("shield_block_third_party_cookies", value).apply()
+        }
+
+    fun loadShieldConfig(): ShieldConfig = ShieldConfig(
+        shieldsEnabled = blockKnownTrackers,
+        blockTrackersAndAds = shieldBlockAds,
+        youtubeScriptletsEnabled = shieldYouTubeScriptlets,
+        cosmeticFilteringEnabled = shieldCosmeticHiding,
+        blockThirdPartyCookies = shieldBlockThirdPartyCookies
+    )
+
+    fun loadSavedPlaylists(): List<SavedPlaylist> {
+        val raw = prefs.getString("saved_playlists", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { obj ->
+                        val playlist = SavedPlaylist.fromJson(obj)
+                        if (playlist.id.isNotBlank() && playlist.name.isNotBlank()) add(playlist)
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveSavedPlaylists(playlists: List<SavedPlaylist>) {
+        val arr = JSONArray().apply {
+            playlists.forEach { put(it.toJson()) }
+        }
+        prefs.edit().putString("saved_playlists", arr.toString()).apply()
+    }
+
+    fun loadLocalTracks(): List<TrackItem> {
+        val raw = prefs.getString("local_tracks", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(TrackItem.fromJson(it)) }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveLocalTracks(tracks: List<TrackItem>) {
+        val arr = JSONArray().apply { tracks.forEach { put(it.toJson()) } }
+        prefs.edit().putString("local_tracks", arr.toString()).apply()
+    }
+
+    var recentSearches: List<String>
+        get() {
+            val raw = prefs.getString("recent_searches", null) ?: return emptyList()
+            return runCatching { JSONArray(raw).toStringList().take(8) }.getOrDefault(emptyList())
+        }
+        set(value) {
+            prefs.edit().putString("recent_searches", JSONArray(value.take(8)).toString()).apply()
         }
 
     var hiddenPlaylistNames: Set<String>

@@ -9,7 +9,7 @@ import {
   baseGlobalTracks,
   baseGlobalPlaylists,
   regionalPresetCatalog
-} from "./src/config.js?v=114";
+} from "./src/config.js?v=117";
 import {
   escapeHtml,
   formatDuration,
@@ -25,7 +25,7 @@ import {
   safeStorageSet,
   resolveGreetingSlotForHour,
   hasLocalPythonBackend
-} from "./src/utils.js?v=114";
+} from "./src/utils.js?v=117";
 import {
   fetchAudiusJson,
   searchAudiusTracks,
@@ -39,7 +39,7 @@ import {
   searchPodcastTracks as searchPodcastTracksRaw,
   searchMusicBrainzTracks,
   searchYoutubeViaPublicMirrors
-} from "./src/providers.js?v=114";
+} from "./src/providers.js?v=117";
 
 function buildRegionScopedPlaylists(preset, selectedStyles, eraId) {
   const eraDisplay = eraId === "90s" ? "90s" : (eraId === "2000s" ? "2000s" : (eraId === "modern" ? "Latest" : ""));
@@ -644,9 +644,12 @@ const youtubeHomeStatus = document.querySelector("#youtube-home-status");
 const headerSearchEl = document.querySelector("#header-search");
 const clearSearchButton = document.querySelector("#clear-search-button");
 const searchPlatformFilter = document.querySelector("#search-platform-filter");
+const mobileSearchPlatformFilter = document.querySelector("#mobile-search-platform-filter");
 const youtubeEmbedFilterPill = document.querySelector("#youtube-embed-filter-pill");
 const previewFilterPill = document.querySelector("#preview-filter-pill");
 const searchEmptyPrompt = document.querySelector("#search-empty-prompt");
+const searchQuickChips = document.querySelector("#search-quick-chips");
+const RECENT_SEARCHES_KEY = "lowkey-recent-searches-v1";
 const searchResultsSection = document.querySelector("#search-results-section");
 const searchResultsHeading = document.querySelector("#search-results-heading");
 const searchResultsStatus = document.querySelector("#search-results-status");
@@ -4145,12 +4148,17 @@ function rebuildSearchPlatformControls() {
     activeSearchPlatform = "all";
     try { localStorage.setItem("lowkey-search-platform", "all"); } catch {}
   }
+  const optionsHtml = [
+    '<option value="all">All platforms</option>',
+    ...enabledPlatforms.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.optionLabel)}</option>`)
+  ].join("");
   if (searchPlatformFilter) {
-    searchPlatformFilter.innerHTML = [
-      '<option value="all">All platforms</option>',
-      ...enabledPlatforms.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.optionLabel)}</option>`)
-    ].join("");
+    searchPlatformFilter.innerHTML = optionsHtml;
     searchPlatformFilter.value = activeSearchPlatform;
+  }
+  if (mobileSearchPlatformFilter) {
+    mobileSearchPlatformFilter.innerHTML = optionsHtml;
+    mobileSearchPlatformFilter.value = activeSearchPlatform;
   }
   syncYoutubeEmbedFilterUi();
 }
@@ -4321,8 +4329,57 @@ function clearGlobalSearch() {
   if (searchYoutubeResults) searchYoutubeResults.replaceChildren();
   const ytExternal = document.querySelector("#search-youtube-external");
   if (ytExternal) ytExternal.hidden = true;
+  renderPlaylists("");
   rebuildSearchPlatformControls();
+  renderSearchQuickChips();
 }
+
+function getRecentSearchQueries() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RECENT_SEARCHES_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed.filter((q) => typeof q === "string" && q.trim().length >= 2).slice(0, 6) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentSearchQuery(rawQuery) {
+  const clean = String(rawQuery || "").trim().slice(0, 80);
+  if (clean.length < 2) return;
+  const next = [clean, ...getRecentSearchQueries().filter((q) => q.toLowerCase() !== clean.toLowerCase())].slice(0, 6);
+  safeStorageSet(RECENT_SEARCHES_KEY, JSON.stringify(next));
+  renderSearchQuickChips();
+}
+
+function renderSearchQuickChips() {
+  if (!searchQuickChips) return;
+  const recent = getRecentSearchQueries();
+  const preset = regionalPresetCatalog[locationConfig.location] || regionalPresetCatalog.global;
+  const suggestions = (preset?.playlists || [])
+    .slice(0, 4)
+    .map((pl) => pl.query || pl.name)
+    .filter(Boolean);
+  const seen = new Set(recent.map((q) => q.toLowerCase()));
+  const extra = suggestions.filter((q) => !seen.has(q.toLowerCase())).slice(0, 4);
+  const chips = [
+    ...recent.map((q) => ({ query: q, recent: true })),
+    ...extra.map((q) => ({ query: q, recent: false }))
+  ];
+  searchQuickChips.innerHTML = chips.map((chip) => `
+    <button class="search-quick-chip${chip.recent ? " is-recent" : ""}" type="button" data-quick-search="${escapeHtml(chip.query)}">${chip.recent ? "↺ " : ""}${escapeHtml(chip.query)}</button>
+  `).join("");
+}
+
+searchQuickChips?.addEventListener("click", (event) => {
+  const btn = event.target.closest("[data-quick-search]");
+  if (!btn || !searchInput) return;
+  const q = btn.dataset.quickSearch || "";
+  if (!q) return;
+  searchInput.value = q;
+  void executeGlobalSearch(q);
+});
+
+renderSearchQuickChips();
 
 async function executeGlobalSearch(rawQuery, { navigate = true } = {}) {
   const query = rawQuery.trim();
@@ -4389,6 +4446,8 @@ async function executeGlobalSearch(rawQuery, { navigate = true } = {}) {
     searchResultsStatus.textContent = "Type at least 2 characters to search enabled platforms.";
     return;
   }
+
+  saveRecentSearchQuery(query);
 
   const requestKey = getSearchCacheKey(query, platform);
   if (requestKey === inFlightSearchKey && searchAbortController && !searchAbortController.signal.aborted) {
@@ -4627,6 +4686,12 @@ function handleSpotubeListClick(event, listTracks, context) {
 }
 
 searchInput.addEventListener("input", () => {
+  if (suppressNextSlashAt && Date.now() - suppressNextSlashAt < 150 && searchInput.value === "/") {
+    suppressNextSlashAt = 0;
+    searchInput.value = "";
+    clearSearchButton.hidden = true;
+    return;
+  }
   const value = searchInput.value;
   clearSearchButton.hidden = value.trim().length === 0;
   clearTimeout(searchDebounceTimer);
@@ -4636,7 +4701,7 @@ searchInput.addEventListener("input", () => {
   }
   searchDebounceTimer = setTimeout(() => {
     void executeGlobalSearch(value);
-  }, 340);
+  }, 240);
 });
 
 searchInput.addEventListener("keydown", (event) => {
@@ -4666,6 +4731,9 @@ function selectOrFilterSearchPlatform(platform) {
 
 searchPlatformFilter?.addEventListener("change", () => {
   selectOrFilterSearchPlatform(searchPlatformFilter.value);
+});
+mobileSearchPlatformFilter?.addEventListener("change", () => {
+  selectOrFilterSearchPlatform(mobileSearchPlatformFilter.value);
 });
 youtubeEmbedFilterPill?.addEventListener("click", () => {
   youtubeEmbeddableOnly = !youtubeEmbeddableOnly;
@@ -5331,9 +5399,21 @@ window.addEventListener("beforeunload", () => {
   }
 });
 
+let suppressNextSlashAt = 0;
+
 document.addEventListener("keydown", (event) => {
+  const targetTag = event.target?.tagName || "";
+  const isTypingTarget = event.target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(targetTag);
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
     event.preventDefault();
+    if (pageFromHash() === "local" && localSearchInput) {
+      localSearchInput.focus();
+    } else {
+      searchInput.focus();
+    }
+  } else if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key === "/" && !isTypingTarget) {
+    event.preventDefault();
+    suppressNextSlashAt = Date.now();
     if (pageFromHash() === "local" && localSearchInput) {
       localSearchInput.focus();
     } else {
@@ -6282,7 +6362,6 @@ profileDialog?.addEventListener("cancel", () => {
 });
 
 sidebarProfileBtn?.addEventListener("click", openProfilePromptDialog);
-document.querySelectorAll(".round-button").forEach((button) => button.addEventListener("click", () => showToast("You're all caught up.")));
 
 syncProfileUi();
 loadBackendProfile();

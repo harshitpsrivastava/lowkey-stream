@@ -2,6 +2,7 @@ package com.lowkey.music.data
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import com.lowkey.music.model.EraStyle
 import com.lowkey.music.model.PlaylistMix
 import com.lowkey.music.model.TrackItem
@@ -22,9 +23,37 @@ import java.util.concurrent.ConcurrentHashMap
 class SpotubeRepository(private val context: Context) {
 
     private val embedCache = ConcurrentHashMap<String, Boolean>()
+    private val spotubeSearchCache = ConcurrentHashMap<String, Pair<Long, List<TrackItem>>>()
+    private val youtubeSearchCache = ConcurrentHashMap<String, Pair<Long, List<YouTubeItem>>>()
     private val videoIdRegex = Regex("^[A-Za-z0-9_-]{11}$")
+    private val searchCacheTtlMs = 5 * 60 * 1000L
 
     private fun encode(v: String): String = URLEncoder.encode(v, "UTF-8")
+
+    suspend fun inspectLocalAudio(uri: Uri): TrackItem = withContext(Dispatchers.IO) {
+        val name = context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (column >= 0) cursor.getString(column) else null
+            } else {
+                null
+            }
+        }?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Audio file"
+        TrackItem(
+            id = "local:${uri}",
+            title = name.substringBeforeLast('.', name),
+            artist = "On this device",
+            streamUrl = uri.toString(),
+            provider = "Local library",
+            providerId = "local"
+        )
+    }
 
     private fun httpGetText(urlString: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 9_000): String {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
@@ -163,14 +192,26 @@ class SpotubeRepository(private val context: Context) {
         embeddableOnly: Boolean = true,
         usePcServer: Boolean = false
     ): List<YouTubeItem> {
-        if (query.isBlank()) return emptyList()
-        if (usePcServer && serverBaseUrl.isNotBlank()) {
-            val fromPc = runCatching {
-                searchYouTubeViaPcServer(serverBaseUrl, query, embeddableOnly)
-            }.getOrNull()
-            if (fromPc != null) return fromPc
+        val clean = query.trim()
+        if (clean.isBlank()) return emptyList()
+        val cacheKey = "${clean.lowercase()}|$embeddableOnly|$usePcServer"
+        val now = System.currentTimeMillis()
+        youtubeSearchCache[cacheKey]?.let { (ts, cached) ->
+            if (now - ts < searchCacheTtlMs && cached.isNotEmpty()) return cached
         }
-        return searchYouTubeStandalone(query = query, limit = 8, embeddableOnly = embeddableOnly)
+        val fresh = if (usePcServer && serverBaseUrl.isNotBlank()) {
+            val fromPc = runCatching {
+                searchYouTubeViaPcServer(serverBaseUrl, clean, embeddableOnly)
+            }.getOrNull()
+            fromPc ?: searchYouTubeStandalone(query = clean, limit = 8, embeddableOnly = embeddableOnly)
+        } else {
+            searchYouTubeStandalone(query = clean, limit = 8, embeddableOnly = embeddableOnly)
+        }
+        if (fresh.isNotEmpty()) {
+            if (youtubeSearchCache.size > 64) youtubeSearchCache.clear()
+            youtubeSearchCache[cacheKey] = now to fresh
+        }
+        return fresh
     }
 
     private suspend fun searchYouTubeViaPcServer(
@@ -196,7 +237,8 @@ class SpotubeRepository(private val context: Context) {
                         channelTitle = item.optString("channelTitle", "YouTube"),
                         duration = item.optString("duration", "Video"),
                         thumbnailUrl = item.optString("thumbnailUrl", ""),
-                        sourceUrl = item.optString("sourceUrl", "https://www.youtube.com/watch?v=$vid")
+                        sourceUrl = item.optString("sourceUrl", "https://www.youtube.com/watch?v=$vid"),
+                        isEmbedRestricted = !item.optBoolean("embeddable", true)
                     )
                 )
             }
@@ -207,35 +249,37 @@ class SpotubeRepository(private val context: Context) {
         query: String,
         limit: Int = 8,
         embeddableOnly: Boolean = true
-    ): List<YouTubeItem> = coroutineScope {
+    ): List<YouTubeItem> = withContext(Dispatchers.IO) {
         val clean = query.trim()
-        if (clean.isBlank()) return@coroutineScope emptyList()
+        if (clean.isBlank()) return@withContext emptyList()
 
-        val searchHtml = withContext(Dispatchers.IO) {
-            httpGetText(
-                urlString = "https://www.youtube.com/results?search_query=${encode(clean)}&sp=EgIQAQ%3D%3D",
-                timeoutMs = 7_500
-            )
-        }
-        val initialJson = extractYtInitialDataJson(searchHtml) ?: return@coroutineScope emptyList()
-        val initialData = runCatching { JSONObject(initialJson) }.getOrNull() ?: return@coroutineScope emptyList()
+        val searchHtml = httpGetText(
+            urlString = "https://www.youtube.com/results?search_query=${encode(clean)}&sp=EgIQAQ%3D%3D",
+            timeoutMs = 7_500
+        )
+        val initialJson = extractYtInitialDataJson(searchHtml) ?: return@withContext emptyList()
+        val initialData = runCatching { JSONObject(initialJson) }.getOrNull() ?: return@withContext emptyList()
 
         val candidates = mutableListOf<YouTubeItem>()
         val seenIds = mutableSetOf<String>()
         val candidateLimit = if (embeddableOnly) minOf(16, maxOf(limit * 2, 12)) else limit
         collectVideoRenderers(initialData, seenIds, candidates, candidateLimit)
-        if (candidates.isEmpty() || !embeddableOnly) {
-            return@coroutineScope candidates.take(limit)
+        if (candidates.isEmpty()) {
+            return@withContext emptyList()
         }
 
         val checks = candidates.map { item ->
-            async(Dispatchers.IO) { item to isYouTubeVideoEmbeddable(item.videoId) }
+            async {
+                val ok = isYouTubeVideoEmbeddable(item.videoId)
+                item.copy(isEmbedRestricted = !ok)
+            }
         }
-        val verified = checks.map { it.await() }
-            .filter { it.second }
-            .map { it.first }
-            .take(limit)
-        verified
+        val checked = checks.map { it.await() }
+        if (embeddableOnly) {
+            checked.filter { !it.isEmbedRestricted }.take(limit)
+        } else {
+            checked.take(limit)
+        }
     }
 
     private fun isYouTubeVideoEmbeddable(videoId: String): Boolean {
@@ -243,9 +287,10 @@ class SpotubeRepository(private val context: Context) {
         embedCache[videoId]?.let { return it }
 
         val embeddable = runCatching {
+            val encodedOrigin = URLEncoder.encode("https://harshitpsrivastava.github.io", "UTF-8")
             val html = httpGetText(
-                urlString = "https://www.youtube.com/embed/$videoId?enablejsapi=1",
-                headers = mapOf("Referer" to "https://www.youtube.com/"),
+                urlString = "https://www.youtube.com/embed/$videoId?enablejsapi=1&origin=$encodedOrigin",
+                headers = mapOf("Referer" to "https://harshitpsrivastava.github.io/"),
                 timeoutMs = 3_500
             )
             val match = Regex("\"embedded_player_response\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(html)
@@ -367,26 +412,37 @@ class SpotubeRepository(private val context: Context) {
         limit: Int = 14,
         enabledPlatforms: Set<String> = emptySet(),
         includePreviews: Boolean = true
-    ): List<TrackItem> = coroutineScope {
+    ): List<TrackItem> = withContext(Dispatchers.IO) {
         val clean = query.trim()
-        if (clean.isBlank()) return@coroutineScope emptyList()
+        if (clean.isBlank()) return@withContext emptyList()
 
         val active = enabledPlatforms.ifEmpty { setOf("audius", "archive", "catalog", "radio", "podcasts", "musicbrainz") }
+        val cacheKey = "${clean.lowercase()}|$storeCode|${active.sorted().joinToString(",")}|$includePreviews|$limit"
+        val now = System.currentTimeMillis()
+        spotubeSearchCache[cacheKey]?.let { (ts, cached) ->
+            if (now - ts < searchCacheTtlMs && cached.isNotEmpty()) return@withContext cached
+        }
+
         val deferreds = buildList {
-            if ("audius" in active) add(async(Dispatchers.IO) { runCatching { searchAudius(clean, 7) }.getOrDefault(emptyList()) })
-            if ("catalog" in active && includePreviews) add(async(Dispatchers.IO) { runCatching { searchCatalog(clean, storeCode, 6) }.getOrDefault(emptyList()) })
-            if ("radio" in active) add(async(Dispatchers.IO) { runCatching { searchOpenRadio(clean, 5) }.getOrDefault(emptyList()) })
-            if ("podcasts" in active) add(async(Dispatchers.IO) { runCatching { searchPodcasts(clean, storeCode, 5) }.getOrDefault(emptyList()) })
-            if ("archive" in active) add(async(Dispatchers.IO) { runCatching { searchInternetArchive(clean, 4) }.getOrDefault(emptyList()) })
-            if ("musicbrainz" in active) add(async(Dispatchers.IO) { runCatching { searchMusicBrainz(clean, 4) }.getOrDefault(emptyList()) })
+            if ("audius" in active) add(async { runCatching { searchAudius(clean, 7) }.getOrDefault(emptyList()) })
+            if ("catalog" in active && includePreviews) add(async { runCatching { searchCatalog(clean, storeCode, 6) }.getOrDefault(emptyList()) })
+            if ("radio" in active) add(async { runCatching { searchOpenRadio(clean, 5) }.getOrDefault(emptyList()) })
+            if ("podcasts" in active) add(async { runCatching { searchPodcasts(clean, storeCode, 5) }.getOrDefault(emptyList()) })
+            if ("archive" in active) add(async { runCatching { searchInternetArchive(clean, 4) }.getOrDefault(emptyList()) })
+            if ("musicbrainz" in active) add(async { runCatching { searchMusicBrainz(clean, 4) }.getOrDefault(emptyList()) })
         }
 
         val combined = deferreds.flatMap { it.await() }
-        combined.distinctBy { "${it.providerId}::${it.title.lowercase()}::${it.artist.lowercase()}" }.take(limit)
+        val result = combined.distinctBy { "${it.providerId}::${it.title.lowercase()}::${it.artist.lowercase()}" }.take(limit)
+        if (result.isNotEmpty()) {
+            if (spotubeSearchCache.size > 64) spotubeSearchCache.clear()
+            spotubeSearchCache[cacheKey] = now to result
+        }
+        result
     }
 
     private fun searchAudius(query: String, limit: Int): List<TrackItem> {
-        val raw = httpGetJson("https://discoveryprovider.audius.co/v1/tracks/search?query=${encode(query)}&limit=$limit&app_name=lowkey")
+        val raw = httpGetJson("https://discoveryprovider.audius.co/v1/tracks/search?query=${encode(query)}&limit=$limit&app_name=lowkey", 5_000)
         val data = JSONObject(raw).optJSONArray("data") ?: return emptyList()
         return buildList {
             for (i in 0 until data.length()) {
@@ -418,7 +474,7 @@ class SpotubeRepository(private val context: Context) {
 
     private fun searchCatalog(query: String, storeCode: String, limit: Int): List<TrackItem> {
         val country = if (storeCode.isNotBlank()) "&country=${encode(storeCode)}" else ""
-        val raw = httpGetJson("https://itunes.apple.com/search?term=${encode(query)}&media=music&entity=song&limit=$limit$country")
+        val raw = httpGetJson("https://itunes.apple.com/search?term=${encode(query)}&media=music&entity=song&limit=$limit$country", 5_000)
         val results = JSONObject(raw).optJSONArray("results") ?: return emptyList()
         return buildList {
             for (i in 0 until results.length()) {
@@ -446,36 +502,35 @@ class SpotubeRepository(private val context: Context) {
         }
     }
 
-    private fun searchInternetArchive(query: String, limit: Int): List<TrackItem> {
+    private suspend fun searchInternetArchive(query: String, limit: Int): List<TrackItem> = coroutineScope {
         val q = encode("($query) AND mediatype:(audio) AND format:(VBR MP3 OR Ogg Vorbis OR MP3)")
-        val raw = httpGetJson("https://archive.org/advancedsearch.php?q=$q&fl[]=identifier,title,creator&rows=$limit&output=json", 7_000)
-        val docs = JSONObject(raw).optJSONObject("response")?.optJSONArray("docs") ?: return emptyList()
-        return buildList {
-            for (i in 0 until docs.length()) {
-                val doc = docs.optJSONObject(i) ?: continue
-                val identifier = doc.optString("identifier", "")
-                if (identifier.isBlank()) continue
-                val title = doc.optString("title", identifier)
-                val creator = doc.opt("creator")?.let { c ->
-                    if (c is JSONArray) c.optString(0, "Internet Archive") else c.toString()
-                } ?: "Internet Archive"
-                val streamUrl = runCatching { resolveArchiveAudioUrl(identifier) }.getOrNull() ?: continue
-                add(
-                    TrackItem(
-                        id = "ia-$identifier",
-                        title = title,
-                        artist = creator,
-                        album = "Internet Archive",
-                        durationText = "Full audio",
-                        streamUrl = streamUrl,
-                        artworkUrl = "https://archive.org/services/img/$identifier",
-                        provider = "Archive",
-                        providerId = "archive",
-                        sourceUrl = "https://archive.org/details/$identifier"
-                    )
+        val raw = httpGetJson("https://archive.org/advancedsearch.php?q=$q&fl[]=identifier,title,creator&rows=$limit&output=json", 4_500)
+        val docs = JSONObject(raw).optJSONObject("response")?.optJSONArray("docs") ?: return@coroutineScope emptyList()
+        val tasks = (0 until docs.length()).mapNotNull { i ->
+            val doc = docs.optJSONObject(i) ?: return@mapNotNull null
+            val identifier = doc.optString("identifier", "")
+            if (identifier.isBlank()) return@mapNotNull null
+            val title = doc.optString("title", identifier)
+            val creator = doc.opt("creator")?.let { c ->
+                if (c is JSONArray) c.optString(0, "Internet Archive") else c.toString()
+            } ?: "Internet Archive"
+            async {
+                val streamUrl = runCatching { resolveArchiveAudioUrl(identifier) }.getOrNull() ?: return@async null
+                TrackItem(
+                    id = "ia-$identifier",
+                    title = title,
+                    artist = creator,
+                    album = "Internet Archive",
+                    durationText = "Full audio",
+                    streamUrl = streamUrl,
+                    artworkUrl = "https://archive.org/services/img/$identifier",
+                    provider = "Archive",
+                    providerId = "archive",
+                    sourceUrl = "https://archive.org/details/$identifier"
                 )
             }
         }
+        tasks.mapNotNull { it.await() }
     }
 
     private fun searchOpenRadio(query: String, limit: Int): List<TrackItem> {
@@ -542,49 +597,50 @@ class SpotubeRepository(private val context: Context) {
         }
     }
 
-    private fun searchMusicBrainz(query: String, limit: Int): List<TrackItem> {
-        val raw = httpGetJson("https://musicbrainz.org/ws/2/recording/?query=${encode(query)}&fmt=json&limit=$limit", 5_000)
-        val recordings = JSONObject(raw).optJSONArray("recordings") ?: return emptyList()
-        return buildList {
-            for (i in 0 until recordings.length()) {
-                val rec = recordings.optJSONObject(i) ?: continue
-                val id = rec.optString("id", "")
-                val title = rec.optString("title", "")
-                if (id.isBlank() || title.isBlank()) continue
-                val credits = rec.optJSONArray("artist-credit")
-                val artist = buildString {
-                    if (credits != null) {
-                        for (c in 0 until credits.length()) {
-                            val obj = credits.optJSONObject(c) ?: continue
-                            append(obj.optString("name", obj.optJSONObject("artist")?.optString("name") ?: ""))
-                            append(obj.optString("joinphrase", ""))
-                        }
+    private suspend fun searchMusicBrainz(query: String, limit: Int): List<TrackItem> = coroutineScope {
+        val raw = httpGetJson("https://musicbrainz.org/ws/2/recording/?query=${encode(query)}&fmt=json&limit=$limit", 4_500)
+        val recordings = JSONObject(raw).optJSONArray("recordings") ?: return@coroutineScope emptyList()
+        val tasks = (0 until recordings.length()).mapNotNull { i ->
+            val rec = recordings.optJSONObject(i) ?: return@mapNotNull null
+            val id = rec.optString("id", "")
+            val title = rec.optString("title", "")
+            if (id.isBlank() || title.isBlank()) return@mapNotNull null
+            val credits = rec.optJSONArray("artist-credit")
+            val artist = buildString {
+                if (credits != null) {
+                    for (c in 0 until credits.length()) {
+                        val obj = credits.optJSONObject(c) ?: continue
+                        append(obj.optString("name", obj.optJSONObject("artist")?.optString("name") ?: ""))
+                        append(obj.optString("joinphrase", ""))
                     }
-                }.trim().ifBlank { "Unknown artist" }
-                val firstRelease = rec.optJSONArray("releases")?.optJSONObject(0)
-                val releaseId = firstRelease?.optString("id", "") ?: ""
+                }
+            }.trim().ifBlank { "Unknown artist" }
+            val firstRelease = rec.optJSONArray("releases")?.optJSONObject(0)
+            val releaseId = firstRelease?.optString("id", "") ?: ""
+            val lengthMs = rec.optLong("length", 0L)
+            val albumTitle = firstRelease?.optString("title", "MusicBrainz") ?: "MusicBrainz"
+            async {
                 val matchedStream = runCatching { searchAudius("$title $artist", 1).firstOrNull() }.getOrNull()
-                if (matchedStream == null) continue
-                add(
-                    TrackItem(
-                        id = "mb-$id",
-                        title = title,
-                        artist = artist,
-                        album = firstRelease?.optString("title", "MusicBrainz") ?: "MusicBrainz",
-                        durationText = formatSec((rec.optLong("length", 0L) / 1000L).toInt()),
-                        streamUrl = matchedStream.streamUrl,
-                        artworkUrl = releaseId.takeIf { it.isNotBlank() }?.let { "https://coverartarchive.org/release/$it/front-250" } ?: matchedStream.artworkUrl,
-                        provider = "MusicBrainz",
-                        providerId = "musicbrainz",
-                        sourceUrl = "https://musicbrainz.org/recording/$id"
-                    )
+                    ?: return@async null
+                TrackItem(
+                    id = "mb-$id",
+                    title = title,
+                    artist = artist,
+                    album = albumTitle,
+                    durationText = formatSec((lengthMs / 1000L).toInt()),
+                    streamUrl = matchedStream.streamUrl,
+                    artworkUrl = releaseId.takeIf { it.isNotBlank() }?.let { "https://coverartarchive.org/release/$it/front-250" } ?: matchedStream.artworkUrl,
+                    provider = "MusicBrainz",
+                    providerId = "musicbrainz",
+                    sourceUrl = "https://musicbrainz.org/recording/$id"
                 )
             }
         }
+        tasks.mapNotNull { it.await() }
     }
 
     private fun resolveArchiveAudioUrl(identifier: String): String? {
-        val raw = httpGetJson("https://archive.org/metadata/$identifier/files", 6_000)
+        val raw = httpGetJson("https://archive.org/metadata/$identifier/files", 4_500)
         val files = JSONObject(raw).optJSONArray("result") ?: return null
         var fallback: String? = null
         for (i in 0 until files.length()) {

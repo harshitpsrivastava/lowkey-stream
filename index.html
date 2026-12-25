@@ -21,7 +21,7 @@
     <link rel="dns-prefetch" href="https://itunes.apple.com" />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
     <noscript><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-    <link rel="stylesheet" href="styles.css?v=114" />
+    <link rel="stylesheet" href="styles.css?v=117" />
   </head>
   <body>
     <div class="app-shell">
@@ -64,20 +64,15 @@
 
       <main class="main-content" id="app-main">
         <header class="topbar">
-          <a class="topbar-brand" href="#home" aria-label="Lowkey home">
+          <a class="mobile-brand-symbol" href="#home" aria-label="Lowkey home" title="Lowkey Home">
             <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-            <span>lowkey</span>
           </a>
-          <div class="history-buttons" aria-label="History">
-            <button class="round-button" aria-label="Go back">‹</button>
-            <button class="round-button" aria-label="Go forward">›</button>
-          </div>
           <search class="header-search" id="header-search" aria-label="Search music">
             <label class="search-box" for="search-input">
               <span aria-hidden="true">⌕</span>
-              <input id="search-input" type="text" placeholder="Search songs, artists, playlists, or local library…" autocomplete="off" aria-label="Search songs, artists, playlists, or local library" />
+              <input id="search-input" type="search" placeholder="Search songs, artists, playlists, YouTube, or local library…" autocomplete="off" enterkeyhint="search" aria-label="Search songs, artists, playlists, YouTube, or local library" />
               <button class="search-clear" id="clear-search-button" type="button" aria-label="Clear search" hidden>×</button>
-              <kbd>⌘ K</kbd>
+              <kbd title="Press / or Ctrl/Cmd+K to focus">/ · ⌘K</kbd>
             </label>
             <select id="search-platform-filter" class="search-platform-select" aria-label="Filter search platform" title="Choose music platform to search">
               <option value="all">All platforms</option>
@@ -106,11 +101,13 @@
                 <button class="search-scope-tag is-active" id="preview-filter-pill" type="button" aria-pressed="true" title="Include 30-second preview tracks (turn off to hide 30s previews)">30s preview</button>
               </div>
               <div class="search-bar-tools">
+                <select id="mobile-search-platform-filter" class="search-platform-select mobile-platform-select" aria-label="Filter music platform" title="Choose music platform to search"></select>
                 <button class="see-all search-clear-all" id="search-clear-all" type="button" hidden>Clear ×</button>
               </div>
             </div>
             <div class="search-empty-prompt" id="search-empty-prompt">
-              <p>Type a song, artist, playlist, radio station, podcast, or video above to search.</p>
+              <p>Type a song, artist, playlist, radio station, podcast, or video above to search — or pick a quick tag:</p>
+              <div class="search-quick-chips" id="search-quick-chips" aria-label="Recent and suggested searches"></div>
             </div>
             <section class="search-results-section" id="search-results-section" aria-label="Music search results" hidden>
               <div class="search-meta-line">
@@ -841,6 +838,6 @@
       </form>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script type="module" defer src="app.js?v=114"></script>
+    <script type="module" defer src="app.js?v=117"></script>
   </body>
 </html>
