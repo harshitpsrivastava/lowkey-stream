@@ -1,14 +1,34 @@
 package com.lowkey.music.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.util.Log
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,8 +40,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -29,94 +52,117 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.flow.SharedFlow
+import kotlin.math.roundToInt
 import coil.compose.AsyncImage
+import com.lowkey.music.adblock.LowkeyShieldEngine
+import com.lowkey.music.adblock.ShieldConfig
 import com.lowkey.music.model.EraStyle
 import com.lowkey.music.model.PlaylistMix
 import com.lowkey.music.model.RegionCatalog
+import com.lowkey.music.model.SearchFilterCatalog
 import com.lowkey.music.model.SearchPlatformId
-import com.lowkey.music.model.TrackItem
+import com.lowkey.music.model.UnifiedSearchEntry
 import com.lowkey.music.model.YouTubeItem
 import com.lowkey.music.ui.LowkeyUiState
 import com.lowkey.music.ui.LowkeyViewModel
 import com.lowkey.music.ui.MainTab
+import com.lowkey.music.ui.theme.LowkeyBg
 import com.lowkey.music.ui.theme.LowkeyCard
+import com.lowkey.music.ui.theme.LowkeyGlowTop
 import com.lowkey.music.ui.theme.LowkeyIce
+import com.lowkey.music.ui.theme.LowkeyIsLight
 import com.lowkey.music.ui.theme.LowkeyLime
+import com.lowkey.music.ui.theme.LowkeyLine
 import com.lowkey.music.ui.theme.LowkeyMuted
+import com.lowkey.music.ui.theme.LowkeyOnAccent
 import com.lowkey.music.ui.theme.LowkeySurface
+import com.lowkey.music.ui.theme.LowkeyText
+import com.lowkey.music.ui.theme.lowkeyThemeOptions
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LowkeyAppScreen(
     state: LowkeyUiState,
     viewModel: LowkeyViewModel,
-    onEnterPiP: () -> Unit,
-    onRequestNotificationPermission: () -> Unit
+    onRequestNotificationPermission: () -> Unit,
+    onPickLocalAudio: () -> Unit = {}
 ) {
-    var showFullPlayer by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    var miniCoverRect by remember { mutableStateOf<Rect?>(null) }
+
+    BackHandler(enabled = state.isPlayerExpanded) {
+        viewModel.setPlayerExpanded(false)
+    }
 
     LaunchedEffect(state.statusMessage) {
         val msg = state.statusMessage
@@ -126,77 +172,135 @@ fun LowkeyAppScreen(
         }
     }
 
-    if (state.activeYouTubeVideo != null) {
-        YouTubeForegroundPlayerScreen(
-            video = state.activeYouTubeVideo,
-            onEnterPiP = onEnterPiP,
-            onClose = { viewModel.closeYouTubeForeground() }
-        )
-        return
-    }
-
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            Column(modifier = Modifier.background(LowkeySurface)) {
-                state.currentTrack?.let { current ->
-                    MiniPlayerBar(
-                        track = current,
-                        isPlaying = state.isPlaying,
-                        progressFraction = if (state.durationMs > 0) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f,
-                        onOpenPlayer = { showFullPlayer = true },
-                        onPlayPause = { viewModel.togglePlayPause() },
-                        onNext = { viewModel.skipNext() },
-                        onPrev = { viewModel.skipPrevious() }
-                    )
-                }
-                NavigationBar(containerColor = LowkeySurface) {
-                    MainTab.entries.forEach { tab ->
-                        val icon = when (tab) {
-                            MainTab.HOME -> Icons.Filled.Home
-                            MainTab.SEARCH -> Icons.Filled.Search
-                            MainTab.OFFLINE -> Icons.Filled.LibraryMusic
-                            MainTab.SETTINGS -> Icons.Filled.Settings
-                        }
-                        NavigationBarItem(
-                            selected = state.activeTab == tab,
-                            onClick = { viewModel.selectTab(tab) },
-                            icon = { Icon(icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) }
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.zIndex(0f),
+            containerColor = LowkeyBg,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                val activeThemeLabel = lowkeyThemeOptions.firstOrNull { it.id == state.appearanceThemeId }?.label ?: "Forest Lime"
+                LowkeyTopBar(
+                    activeTab = state.activeTab,
+                    isLightTheme = LowkeyIsLight,
+                    activeThemeLabel = activeThemeLabel,
+                    onBrandClick = { viewModel.selectTab(MainTab.HOME) },
+                    onSearchClick = { viewModel.selectTab(MainTab.SEARCH) },
+                    onToggleTheme = { viewModel.toggleLightDarkTheme() },
+                    onSettingsClick = { viewModel.selectTab(MainTab.SETTINGS) }
+                )
+            },
+            bottomBar = {
+                Column(modifier = Modifier.background(LowkeySurface)) {
+                    if (state.hasActivePlayer) {
+                        WebMiniPlayerBar(
+                            title = state.unifiedTitle,
+                            artist = state.unifiedArtist,
+                            artworkUrl = state.unifiedArtworkUrl,
+                            isYouTubeActive = state.isYouTubeActive,
+                            isYouTubeVideoVisible = state.isYouTubeActive && state.youtubeVideoEnabled,
+                            isPlaying = state.unifiedIsPlaying,
+                            progressState = viewModel.progressState,
+                            onCoverPositioned = { bounds -> if (miniCoverRect != bounds) miniCoverRect = bounds },
+                            onOpenPlayer = { viewModel.setPlayerExpanded(true) },
+                            onPlayPause = { viewModel.togglePlayPause() },
+                            onNext = { viewModel.skipNext() },
+                            onPrev = { viewModel.skipPrevious() }
                         )
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = LowkeyLine)
+                    NavigationBar(containerColor = LowkeySurface, tonalElevation = 0.dp) {
+                        MainTab.entries.forEach { tab ->
+                            val icon = when (tab) {
+                                MainTab.HOME -> Icons.Filled.Home
+                                MainTab.SEARCH -> Icons.Filled.Search
+                                MainTab.DISCOVER -> Icons.Filled.Explore
+                                MainTab.LIBRARY -> Icons.Filled.LibraryMusic
+                                MainTab.LOCAL -> Icons.Filled.MusicNote
+                                MainTab.SETTINGS -> Icons.Filled.Settings
+                            }
+                            val selected = state.activeTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { viewModel.selectTab(tab) },
+                                icon = { Icon(icon, contentDescription = tab.label, modifier = Modifier.size(20.dp)) },
+                                label = { Text(tab.label, fontSize = 10.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = LowkeyLime,
+                                    selectedTextColor = LowkeyLime,
+                                    unselectedIconColor = LowkeyMuted,
+                                    unselectedTextColor = LowkeyMuted,
+                                    indicatorColor = LowkeyLime.copy(alpha = 0.14f)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        ) { paddingValues ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(LowkeyGlowTop, LowkeyBg, LowkeyBg)
+                        )
+                    )
+                    .padding(paddingValues)
+            ) {
+                val tabStateHolder = rememberSaveableStateHolder()
+                tabStateHolder.SaveableStateProvider(state.activeTab) {
+                    when (state.activeTab) {
+                        MainTab.HOME -> HomeTab(state, viewModel)
+                        MainTab.SEARCH -> SearchTab(state, viewModel)
+                        MainTab.DISCOVER -> DiscoverTab(state, viewModel)
+                        MainTab.LIBRARY -> LibraryTab(state, viewModel)
+                        MainTab.LOCAL -> LocalTab(state, viewModel, onPickLocalAudio)
+                        MainTab.SETTINGS -> SettingsTab(state, viewModel, onRequestNotificationPermission)
                     }
                 }
             }
         }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            when (state.activeTab) {
-                MainTab.HOME -> HomeTab(state = state, viewModel = viewModel)
-                MainTab.SEARCH -> SearchTab(state = state, viewModel = viewModel)
-                MainTab.OFFLINE -> OfflineTab(state = state, viewModel = viewModel)
-                MainTab.SETTINGS -> SettingsTab(
-                    state = state,
-                    viewModel = viewModel,
-                    onRequestNotificationPermission = onRequestNotificationPermission
-                )
-            }
-        }
-    }
 
-    if (showFullPlayer) {
-        ModalBottomSheet(
-            onDismissRequest = { showFullPlayer = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = LowkeySurface
+        state.activeYouTubeVideo?.let { activeVideo ->
+            UnifiedYouTubeWebViewStage(
+                video = activeVideo,
+                shieldConfig = state.shieldConfig,
+                initialVolume = state.volume,
+                isVideoEnabled = state.youtubeVideoEnabled,
+                isExpanded = state.isPlayerExpanded,
+                dockedBounds = miniCoverRect,
+                jsCommands = viewModel.youtubeJsCommands,
+                onRequestBlocked = { viewModel.recordShieldBlocked() },
+                onProgress = { posMs, durMs, playing -> viewModel.onYouTubeProgress(posMs, durMs, playing) },
+                onEnded = { viewModel.onYouTubeEnded() },
+                onEmbedRestricted = { viewModel.onYouTubeEmbedRestricted() },
+                modifier = Modifier.zIndex(if (state.youtubeVideoEnabled && state.isPlayerExpanded) 2f else if (state.youtubeVideoEnabled) 1f else 0f)
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.isPlayerExpanded && state.hasActivePlayer,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 14 },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(150)) { it / 14 },
+            modifier = Modifier.zIndex(3f)
         ) {
-            FullPlayerSheetContent(
+            WebExpandedPlayerOverlay(
                 state = state,
                 viewModel = viewModel,
-                onDismiss = { showFullPlayer = false }
+                onDismiss = { viewModel.setPlayerExpanded(false) }
+            )
+        }
+
+        state.activeBrowserVideo?.let { restrictedVideo ->
+            LowkeyShieldBrowserOverlay(
+                video = restrictedVideo,
+                shieldConfig = state.shieldConfig,
+                blockedCount = state.blockedTrackerCount,
+                onToggleShield = { viewModel.toggleKnownTrackerBlocking() },
+                onRequestBlocked = { viewModel.recordShieldBlocked() },
+                onBrowserState = { title, playing -> viewModel.updateBrowserVideoState(title, playing) },
+                onClose = { viewModel.closeShieldBrowser() },
+                modifier = Modifier.zIndex(4f)
             )
         }
     }
@@ -206,11 +310,13 @@ fun LowkeyAppScreen(
         AlertDialog(
             onDismissRequest = { viewModel.dismissProfilePrompt() },
             containerColor = LowkeySurface,
+            titleContentColor = LowkeyText,
+            textContentColor = LowkeyMuted,
             title = {
-                Text(
-                    text = "Welcome to Lowkey",
-                    fontWeight = FontWeight.Bold
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LowkeyBrandMark()
+                    Text("Welcome to Lowkey", fontWeight = FontWeight.Bold)
+                }
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -233,7 +339,7 @@ fun LowkeyAppScreen(
                 Button(
                     onClick = { viewModel.saveProfileName(dialogName) },
                     enabled = dialogName.trim().isNotEmpty(),
-                    colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = Color.Black)
+                    colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = LowkeyOnAccent)
                 ) {
                     Text("Save name", fontWeight = FontWeight.Bold)
                 }
@@ -252,28 +358,32 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
     val leadMix = state.regionalMoodMixes.firstOrNull()
     val greeting = state.greetingSlot
     val profileInitial = state.displayProfileName.firstOrNull()?.uppercaseChar()?.toString() ?: "J"
-    val greetingColors = if (greeting.isNightVibes) {
-        listOf(Color(0xFF121829), Color(0xFF1D1732))
-    } else {
-        listOf(Color(0xFF1B241E), Color(0xFF1D2230))
+    val greetingBgColors = when {
+        greeting.isNightVibes -> listOf(Color(0xFF161C34), Color(0xFF0E111D))
+        LowkeyIsLight -> listOf(LowkeySurface, LowkeyCard.copy(alpha = 0.72f))
+        else -> listOf(LowkeySurface, LowkeyBg)
     }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = LowkeyCard),
-                border = if (greeting.isNightVibes) BorderStroke(1.dp, LowkeyIce.copy(alpha = 0.35f)) else null,
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = LowkeyCard,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (greeting.isNightVibes) Color(0x55A5B4FC) else LowkeyLine
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Brush.linearGradient(greetingColors))
-                        .padding(18.dp)
+                        .background(Brush.linearGradient(greetingBgColors))
+                        .padding(16.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
@@ -281,45 +391,59 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = greeting.eyebrow,
-                                color = if (greeting.isNightVibes) LowkeyIce else LowkeyLime,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (greeting.isNightVibes) Color(0xFFA5B4FC) else LowkeyLime)
+                                )
+                                Text(
+                                    text = greeting.eyebrow,
+                                    color = if (greeting.isNightVibes) Color(0xFFA5B4FC) else LowkeyLime,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.3.sp
+                                )
+                            }
                             Surface(
                                 shape = CircleShape,
-                                color = LowkeySurface,
+                                color = LowkeyLime,
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(32.dp)
                                     .clickable { viewModel.openProfilePrompt() }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
                                         text = profileInitial,
-                                        color = LowkeyLime,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
+                                        color = LowkeyOnAccent,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.sp
                                     )
                                 }
                             }
                         }
                         Text(
                             text = "${greeting.period}, ${state.displayProfileName} ${greeting.icon}",
+                            color = if (greeting.isNightVibes) Color(0xFFF4F5EF) else LowkeyText,
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = greeting.subtitle,
-                            color = LowkeyMuted,
-                            fontSize = 13.sp
+                            color = if (greeting.isNightVibes) Color(0xFFC5CBE6) else LowkeyMuted,
+                            fontSize = 12.sp
                         )
                         if (greeting.formattedDateTime.isNotBlank()) {
                             Text(
                                 text = "${greeting.formattedDateTime} · ${state.selectedLocation.label.uppercase()} · ${state.selectedEra.label.uppercase()}",
-                                color = LowkeyMuted,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
+                                color = if (greeting.isNightVibes) Color(0xFF9AA4D0) else LowkeyMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.7.sp
                             )
                         }
                     }
@@ -329,52 +453,34 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
 
         if (leadMix != null) {
             item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = LowkeyCard),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF1F2B3D), Color(0xFF282038))
-                                )
-                            )
-                            .padding(18.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(leadMix.badge, color = LowkeyIce, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            Text(leadMix.name, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "${state.selectedLocation.label} (${state.selectedStyles.joinToString(", ")}) · ${state.selectedEra.label}",
-                                color = LowkeyMuted,
-                                fontSize = 13.sp
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Button(
-                                onClick = { viewModel.openAndPlayMix(leadMix, autoPlay = true) },
-                                colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = Color.Black)
-                            ) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Stream Now", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
+                val styleCopy = if (state.selectedStyles.isNotEmpty()) {
+                    "${state.selectedLocation.label} (${state.selectedStyles.joinToString(", ")})"
+                } else {
+                    state.selectedLocation.label
                 }
+                FeaturedHeroCard(
+                    mix = leadMix,
+                    subtitle = styleCopy,
+                    eraLabel = state.selectedEra.label,
+                    onPlayClick = { viewModel.openAndPlayMix(leadMix, autoPlay = true) }
+                )
             }
         }
 
         if (state.recommendedMixes.isNotEmpty()) {
             item {
-                Text("Recommended just for you", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                WebSectionHeader(
+                    eyebrow = "JUST FOR YOU · BASED ON YOUR REGION & TASTE",
+                    title = "Recommended just for you",
+                    accentGlyph = "✦",
+                    actionText = "Refresh ↻",
+                    onAction = { viewModel.refreshRecommendations() }
+                )
             }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(state.recommendedMixes) { mix ->
-                        MixCard(
+                    items(state.recommendedMixes, key = { "rec:${it.id}" }) { mix ->
+                        WebMixCard(
                             mix = mix,
                             isDeleteReady = state.deleteReadyMixId == mix.id,
                             onClick = {
@@ -390,12 +496,18 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
         }
 
         item {
-            Text("${state.selectedLocation.label} · ${state.selectedEra.label}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            WebSectionHeader(
+                eyebrow = "A PLACE TO START",
+                title = "${state.selectedLocation.label} · ${state.selectedEra.label}",
+                accentGlyph = "↗",
+                actionText = "Browse library →",
+                onAction = { viewModel.selectTab(MainTab.LIBRARY) }
+            )
         }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(state.regionalMoodMixes) { mix ->
-                    MixCard(
+                items(state.regionalMoodMixes, key = { "reg:${it.id}" }) { mix ->
+                    WebMixCard(
                         mix = mix,
                         isDeleteReady = state.deleteReadyMixId == mix.id,
                         onClick = {
@@ -411,12 +523,16 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
 
         if (state.usePcServer && state.pcServerMixes.isNotEmpty()) {
             item {
-                Text("From Your PC (server.py)", color = LowkeyIce, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                WebSectionHeader(
+                    eyebrow = "PC COMPANION",
+                    title = "From Your PC (server.py)",
+                    accentGlyph = "↗"
+                )
             }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(state.pcServerMixes) { mix ->
-                        MixCard(
+                    items(state.pcServerMixes, key = { "pc:${it.id}" }) { mix ->
+                        WebMixCard(
                             mix = mix,
                             isDeleteReady = state.deleteReadyMixId == mix.id,
                             onClick = {
@@ -433,36 +549,56 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
 
         if (state.activePlaylistTracks.isNotEmpty()) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = LowkeyCard,
+                    border = BorderStroke(1.dp, LowkeyLine),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Playing: ${state.activePlaylistName}",
-                        fontWeight = FontWeight.SemiBold,
-                        color = LowkeyLime,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(
-                            selected = state.shuffleEnabled,
-                            onClick = { viewModel.toggleShuffle() },
-                            label = { Text(if (state.shuffleEnabled) "Shuffle On" else "Shuffle", fontSize = 11.sp) }
-                        )
-                        FilterChip(
-                            selected = state.repeatEnabled,
-                            onClick = { viewModel.toggleRepeat() },
-                            label = { Text(if (state.repeatEnabled) "Repeat On" else "Repeat", fontSize = 11.sp) }
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "STREAMING PLAYLIST",
+                                color = LowkeyMuted,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp
+                            )
+                            Text(
+                                text = state.activePlaylistName,
+                                color = LowkeyLime,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            WebModePill(
+                                label = if (state.shuffleEnabled) "Shuffle" else "Shuffle",
+                                active = state.shuffleEnabled,
+                                icon = Icons.Filled.Shuffle,
+                                onClick = { viewModel.toggleShuffle() }
+                            )
+                            WebModePill(
+                                label = if (state.repeatEnabled) "Repeat" else "Repeat",
+                                active = state.repeatEnabled,
+                                icon = Icons.Filled.Repeat,
+                                onClick = { viewModel.toggleRepeat() }
+                            )
+                        }
                     }
                 }
             }
-            itemsIndexed(state.activePlaylistTracks) { idx, track ->
+            itemsIndexed(state.activePlaylistTracks, key = { idx, track -> "active:$idx:${track.id}" }) { idx, track ->
                 val saved = state.offlineTracks.any { it.id == track.id }
-                TrackRowItem(
+                WebTrackRowItem(
                     track = track,
                     isActive = state.currentTrack?.id == track.id,
                     isOfflineSaved = saved,
@@ -482,62 +618,16 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun MixCard(
-    mix: PlaylistMix,
-    isDeleteReady: Boolean = false,
-    onClick: () -> Unit,
-    onLongPress: () -> Unit = {},
-    onDelete: () -> Unit = {}
-) {
-    Card(
-        modifier = Modifier
-            .width(168.dp)
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress),
-        shape = RoundedCornerShape(14.dp),
-        border = if (isDeleteReady) BorderStroke(1.5.dp, Color(0xFFEF4444)) else null,
-        colors = CardDefaults.cardColors(containerColor = LowkeyCard)
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(82.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF28374E), Color(0xFF1A2230)))),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(mix.badge, color = LowkeyLime, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                if (isDeleteReady) {
-                    Surface(
-                        color = Color(0xFFE03A42),
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .clickable(onClick = onDelete)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Delete playlist", tint = Color.White, modifier = Modifier.size(14.dp))
-                            Text("Delete", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-            Text(mix.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(mix.subtitle, color = LowkeyMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
-    var query by remember { mutableStateOf(state.searchQuery) }
+    var query by remember(state.searchQuery) { mutableStateOf(state.searchQuery) }
+    val suggestedTags = remember(state.recentSearches) {
+        (state.recentSearches + listOf("lofi", "arijit singh", "2000s bollywood", "acoustic", "late night"))
+            .distinct()
+            .take(8)
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -548,79 +638,162 @@ private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Search open audio & restriction-free YouTube") },
+                shape = RoundedCornerShape(10.dp),
+                placeholder = { Text("Search songs, artists, playlists, YouTube…", color = LowkeyMuted, fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = LowkeyMuted) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { viewModel.searchAll(query) }),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = LowkeyLime,
+                    unfocusedBorderColor = LowkeyLine,
+                    focusedContainerColor = LowkeySurface,
+                    unfocusedContainerColor = LowkeySurface,
+                    focusedTextColor = LowkeyText,
+                    unfocusedTextColor = LowkeyText
+                ),
                 trailingIcon = {
-                    IconButton(onClick = { viewModel.searchAll(query) }) {
-                        Icon(Icons.Filled.Search, contentDescription = "Search")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = {
+                                query = ""
+                                viewModel.clearSearch()
+                            }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear text", tint = LowkeyMuted)
+                            }
+                        }
+                        IconButton(onClick = { viewModel.searchAll(query) }) {
+                            Icon(Icons.Filled.Search, contentDescription = "Search", tint = LowkeyLime)
+                        }
                     }
                 }
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SearchPlatformFilterDropdown(
+                    selectedPlatformId = state.selectedSearchPlatform,
+                    options = state.availableSearchPlatformOptions,
+                    onSelectPlatform = { viewModel.selectSearchPlatform(it) }
+                )
                 FilterChip(
                     selected = state.restrictionFreeOnly,
                     onClick = { viewModel.toggleRestrictionFreeOnly() },
-                    label = { Text("Restriction-free") }
+                    label = { Text("Restriction-free", fontSize = 12.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = LowkeyLime.copy(alpha = 0.16f),
+                        selectedLabelColor = LowkeyLime
+                    )
                 )
                 FilterChip(
                     selected = state.showPreviewResults,
                     onClick = { viewModel.toggleShowPreviewResults() },
-                    label = { Text("30s preview") }
+                    label = { Text("30s preview", fontSize = 12.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = LowkeyLime.copy(alpha = 0.16f),
+                        selectedLabelColor = LowkeyLime
+                    )
                 )
             }
         }
         if (state.searching) {
             item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = LowkeyLime) }
         }
-        if (state.spotubeSearchResults.isNotEmpty()) {
+        if (!state.searching && state.unifiedSearchResults.isEmpty()) {
             item {
-                Text("Spotube Open Audio (Plays in Background Notification)", color = LowkeyLime, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            }
-            itemsIndexed(state.spotubeSearchResults) { idx, track ->
-                val saved = state.offlineTracks.any { it.id == track.id }
-                TrackRowItem(
-                    track = track,
-                    isActive = state.currentTrack?.id == track.id,
-                    isOfflineSaved = saved,
-                    onPlay = {
-                        viewModel.playQueue(state.spotubeSearchResults, idx, "search-$query", "Search: $query")
-                    },
-                    onQueue = { viewModel.addTrackToQueue(track) },
-                    onDownload = { viewModel.downloadOffline(track) }
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = LowkeyCard,
+                    border = BorderStroke(1.dp, LowkeyLine),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val emptyText = if (state.searchQuery.length >= 2) {
+                            "No results in ${SearchFilterCatalog.labelFor(state.selectedSearchPlatform)} for “${state.searchQuery}”. Try “All platforms” or another search."
+                        } else {
+                            "Type a song, artist, radio station, podcast, or YouTube track above — or pick a quick tag:"
+                        }
+                        Text(
+                            text = emptyText,
+                            color = LowkeyMuted,
+                            fontSize = 12.sp
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            suggestedTags.forEach { tag ->
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = LowkeySurface,
+                                    border = BorderStroke(1.dp, LowkeyLine),
+                                    modifier = Modifier.clickable {
+                                        query = tag
+                                        viewModel.searchAll(tag)
+                                    }
+                                ) {
+                                    Text(
+                                        text = tag,
+                                        color = LowkeyText,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        if (state.youtubeSearchResults.isNotEmpty()) {
+        if (state.unifiedSearchResults.isNotEmpty()) {
             item {
-                Spacer(Modifier.height(6.dp))
-                Text("YouTube (Foreground / Picture-in-Picture)", color = LowkeyIce, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                val filterLabel = SearchFilterCatalog.labelFor(state.selectedSearchPlatform)
+                val queryLabel = state.searchQuery.ifBlank { query }
+                Text(
+                    text = "Showing ${state.unifiedSearchResults.size} $filterLabel results for “$queryLabel”",
+                    color = LowkeyMuted,
+                    fontSize = 12.sp
+                )
             }
-            items(state.youtubeSearchResults) { video ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { viewModel.openYouTubeForeground(video) },
-                    colors = CardDefaults.cardColors(containerColor = LowkeyCard)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        AsyncImage(
-                            model = video.thumbnailUrl,
-                            contentDescription = video.title,
-                            modifier = Modifier
-                                .size(64.dp, 46.dp)
-                                .clip(RoundedCornerShape(8.dp)),
-                            contentScale = ContentScale.Crop
+            val unifiedAudioTracks = state.unifiedSearchResults
+                .filterIsInstance<UnifiedSearchEntry.Audio>()
+                .map { it.track }
+            items(state.unifiedSearchResults, key = { it.keyId }) { entry ->
+                when (entry) {
+                    is UnifiedSearchEntry.Audio -> {
+                        val track = entry.track
+                        val saved = state.offlineTracks.any { it.id == track.id }
+                        WebTrackRowItem(
+                            track = track,
+                            isActive = state.currentTrack?.id == track.id,
+                            isOfflineSaved = saved,
+                            onPlay = {
+                                val startIdx = unifiedAudioTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                viewModel.playQueue(
+                                    tracks = unifiedAudioTracks,
+                                    startIndex = startIdx,
+                                    playlistId = "search-${state.searchQuery}",
+                                    playlistName = "Search: ${state.searchQuery}"
+                                )
+                            },
+                            onQueue = { viewModel.addTrackToQueue(track) },
+                            onDownload = { viewModel.downloadOffline(track) }
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(video.title, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${video.channelTitle} · ${video.duration}", color = LowkeyMuted, fontSize = 12.sp)
-                        }
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "Watch YouTube", tint = LowkeyIce)
+                    }
+                    is UnifiedSearchEntry.Video -> {
+                        val video = entry.video
+                        UnifiedYouTubeRowItem(
+                            video = video,
+                            isActive = state.activeYouTubeVideo?.videoId == video.videoId,
+                            onPlay = { viewModel.openYouTubeForeground(video) }
+                        )
                     }
                 }
             }
@@ -629,32 +802,416 @@ private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
 }
 
 @Composable
-private fun OfflineTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
+private fun DiscoverTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
+    val mixes = remember(state.recommendedMixes, state.regionalMoodMixes) {
+        (state.recommendedMixes + state.regionalMoodMixes).distinctBy { it.id }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("Offline Downloads", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text("Stored locally and played by Media3 foreground service without internet.", color = LowkeyMuted, fontSize = 13.sp)
+            WebPageHeading(
+                eyebrow = "FIND YOUR NEXT FAVORITE",
+                title = "Discover",
+                subtitle = "A few good things tailored to ${state.selectedLocation.label}, ready when you are."
+            )
         }
-        if (state.offlineTracks.isEmpty()) {
+        item {
+            Surface(
+                shape = RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp, topStart = 4.dp, bottomStart = 4.dp),
+                color = LowkeyLime.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, LowkeyLine),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(54.dp)
+                            .background(LowkeyLime)
+                    )
+                    Text(
+                        text = "Stream mixes directly via Spotube open providers, watch ad-shielded YouTube, or play audio saved on your device.",
+                        color = LowkeyMuted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+        items(mixes, key = { "disc:${it.id}" }) { mix ->
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = LowkeySurface,
+                border = BorderStroke(1.dp, LowkeyLine),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.openAndPlayMix(mix, autoPlay = true) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    ) {
+                        ProceduralMixArtCanvas(mix = mix, modifier = Modifier.fillMaxSize())
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(mix.badge, color = LowkeyLime, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text(mix.name, color = LowkeyText, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(mix.subtitle, color = LowkeyMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = LowkeyLime,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = "Play ${mix.name}", tint = LowkeyOnAccent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LibraryTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
+    var showCreateDialog by remember { mutableStateOf(false) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            WebPageHeading(
+                eyebrow = "YOUR COLLECTION, YOUR WAY",
+                title = "Your library",
+                subtitle = "The playlists you’ve made room for (hold any mix card to delete).",
+                trailing = {
+                    Button(
+                        onClick = { showCreateDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = LowkeyOnAccent)
+                    ) {
+                        Text("+ New playlist", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+            )
+        }
+        if (state.savedPlaylists.isNotEmpty()) {
             item {
-                Text("No offline tracks saved yet. Tap ↓ on any Spotube track.", color = LowkeyMuted, modifier = Modifier.padding(top = 18.dp))
+                WebSectionHeader(
+                    eyebrow = "CUSTOM COLLECTION",
+                    title = "Custom Playlists (${state.savedPlaylists.size})",
+                    accentGlyph = "✦"
+                )
+            }
+            items(state.savedPlaylists, key = { "saved:${it.id}" }) { saved ->
+                val mix = remember(saved) {
+                    PlaylistMix(
+                        id = saved.id,
+                        name = saved.name,
+                        subtitle = saved.mood.ifBlank { "Custom playlist" },
+                        query = saved.query,
+                        badge = saved.mood.ifBlank { "CUSTOM" }.uppercase()
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = LowkeySurface,
+                    border = BorderStroke(1.dp, LowkeyLine),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.openAndPlayMix(mix, autoPlay = true) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        ) {
+                            ProceduralMixArtCanvas(mix = mix, modifier = Modifier.fillMaxSize())
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(saved.name, color = LowkeyText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(saved.query, color = LowkeyMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = { viewModel.deleteSavedPlaylist(saved) }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Delete ${saved.name}", tint = LowkeyMuted)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            WebSectionHeader(
+                eyebrow = "ALL YOUR PLAYLISTS",
+                title = "Made for your mood",
+                accentGlyph = "↗"
+            )
+        }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(state.regionalMoodMixes, key = { "lib:${it.id}" }) { mix ->
+                    WebMixCard(
+                        mix = mix,
+                        isDeleteReady = state.deleteReadyMixId == mix.id,
+                        onClick = {
+                            if (state.deleteReadyMixId != null) viewModel.markPlaylistDeleteReady(null)
+                            else viewModel.openAndPlayMix(mix, autoPlay = true)
+                        },
+                        onLongPress = { viewModel.markPlaylistDeleteReady(mix.id) },
+                        onDelete = { viewModel.deletePlaylistMix(mix) }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showCreateDialog) {
+        val moodPresets = listOf("2000s", "Romantic", "90s", "Lo-Fi", "Acoustic", "Party", "Late Night")
+        var name by remember { mutableStateOf("") }
+        var query by remember { mutableStateOf("") }
+        var selectedMood by remember { mutableStateOf("custom") }
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            containerColor = LowkeySurface,
+            titleContentColor = LowkeyText,
+            title = { Text("Create Playlist", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { if (it.length <= 32) name = it },
+                        label = { Text("Playlist name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { if (it.length <= 120) query = it },
+                        label = { Text("Mood or search keywords") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("MOOD STYLE", color = LowkeyMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        moodPresets.forEach { preset ->
+                            FilterChip(
+                                selected = selectedMood == preset,
+                                onClick = {
+                                    selectedMood = preset
+                                    if (query.isBlank()) query = "$preset music mix"
+                                },
+                                label = { Text(preset, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (viewModel.createSavedPlaylist(name, query, selectedMood)) {
+                            showCreateDialog = false
+                        }
+                    },
+                    enabled = name.trim().isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = LowkeyOnAccent)
+                ) {
+                    Text("Create", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDialog = false }) { Text("Cancel", color = LowkeyMuted) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun LocalTab(
+    state: LowkeyUiState,
+    viewModel: LowkeyViewModel,
+    onPickLocalAudio: () -> Unit
+) {
+    var localQuery by remember { mutableStateOf("") }
+    var showStreamDialog by remember { mutableStateOf(false) }
+    val allLocal = (state.localTracks + state.offlineTracks + state.directStreams).distinctBy { it.id }
+    val cleanQuery = localQuery.trim()
+    val filteredLocal = remember(allLocal, cleanQuery) {
+        if (cleanQuery.isBlank()) allLocal
+        else allLocal.filter {
+            it.title.contains(cleanQuery, ignoreCase = true) ||
+                it.artist.contains(cleanQuery, ignoreCase = true) ||
+                it.provider.contains(cleanQuery, ignoreCase = true)
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            WebPageHeading(
+                eyebrow = "MUSIC ON THIS DEVICE",
+                title = "Local library",
+                subtitle = "Your music, in its own place. Search only your local library below.",
+                trailing = {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = LowkeyCard,
+                        border = BorderStroke(1.dp, LowkeyLine)
+                    ) {
+                        Text(
+                            text = "${state.offlineTracks.size} offline",
+                            color = LowkeyLime,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            )
+        }
+        item {
+            OutlinedTextField(
+                value = localQuery,
+                onValueChange = { localQuery = it },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                placeholder = { Text("Search local library (files, offline downloads, streams)…", color = LowkeyMuted, fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = LowkeyMuted) },
+                trailingIcon = {
+                    if (localQuery.isNotEmpty()) {
+                        IconButton(onClick = { localQuery = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear local search", tint = LowkeyMuted)
+                        }
+                    }
+                },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = LowkeyLime,
+                    unfocusedBorderColor = LowkeyLine,
+                    focusedContainerColor = LowkeySurface,
+                    unfocusedContainerColor = LowkeySurface,
+                    focusedTextColor = LowkeyText,
+                    unfocusedTextColor = LowkeyText
+                )
+            )
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onPickLocalAudio,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = LowkeyOnAccent)
+                ) {
+                    Text("+ Add audio files", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = LowkeyCard,
+                    border = BorderStroke(1.dp, LowkeyLine),
+                    modifier = Modifier.clickable { showStreamDialog = true }
+                ) {
+                    Text(
+                        text = "+ Direct URL",
+                        color = LowkeyText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+        if (filteredLocal.isEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = LowkeyCard,
+                    border = BorderStroke(1.dp, LowkeyLine),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Filled.MusicNote, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(28.dp))
+                        Text(
+                            text = if (allLocal.isEmpty()) "Your local library starts here" else "No local matches for “$cleanQuery”",
+                            color = LowkeyText,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Add audio files from your device or tap ↓ on any track to save offline.",
+                            color = LowkeyMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
             }
         } else {
-            itemsIndexed(state.offlineTracks) { idx, track ->
-                TrackRowItem(
+            itemsIndexed(filteredLocal, key = { idx, track -> "loc:$idx:${track.id}" }) { idx, track ->
+                WebTrackRowItem(
                     track = track,
                     isActive = state.currentTrack?.id == track.id,
-                    isOfflineSaved = true,
-                    onPlay = { viewModel.playQueue(state.offlineTracks, idx, "offline", "Offline Downloads") },
+                    isOfflineSaved = track.isOfflineCached,
+                    onPlay = { viewModel.playQueue(filteredLocal, idx, "local", "Local & Offline Audio") },
                     onQueue = { viewModel.addTrackToQueue(track) },
                     onDownload = {}
                 )
             }
         }
+    }
+
+    if (showStreamDialog) {
+        var title by remember { mutableStateOf("") }
+        var artist by remember { mutableStateOf("") }
+        var audioUrl by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showStreamDialog = false },
+            containerColor = LowkeySurface,
+            title = { Text("Add Direct HTTPS Stream", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Track title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = artist, onValueChange = { artist = it }, label = { Text("Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = audioUrl, onValueChange = { audioUrl = it }, label = { Text("HTTPS audio URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (viewModel.addDirectStream(title, artist, audioUrl, "")) {
+                            showStreamDialog = false
+                        }
+                    },
+                    enabled = title.isNotBlank() && artist.isNotBlank() && audioUrl.startsWith("https://"),
+                    colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = LowkeyOnAccent)
+                ) {
+                    Text("Add stream", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStreamDialog = false }) { Text("Cancel", color = LowkeyMuted) }
+            }
+        )
     }
 }
 
@@ -668,126 +1225,237 @@ private fun SettingsTab(
     var serverText by remember(state.serverBaseUrl) { mutableStateOf(state.serverBaseUrl) }
     var profileInput by remember(state.profileName) { mutableStateOf(state.profileName) }
     val profileInitial = state.displayProfileName.firstOrNull()?.uppercaseChar()?.toString() ?: "J"
+
+    var shieldExpanded by remember { mutableStateOf(false) }
+    var appearanceExpanded by remember { mutableStateOf(false) }
+    var profileExpanded by remember { mutableStateOf(false) }
+    var regionExpanded by remember { mutableStateOf(false) }
+    var platformsExpanded by remember { mutableStateOf(false) }
+    var advancedExpanded by remember { mutableStateOf(false) }
+
+    val activeThemeLabel = lowkeyThemeOptions.firstOrNull { it.id == state.appearanceThemeId }?.label ?: "Forest Lime"
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Surface(shape = RoundedCornerShape(16.dp), color = LowkeyCard) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(shape = CircleShape, color = LowkeyLime, modifier = Modifier.size(40.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(profileInitial, color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            }
+            WebPageHeading(
+                eyebrow = "YOUR LISTENING, YOUR CHOICE",
+                title = "Settings",
+                subtitle = "Choose how you want to listen and manage your app preferences."
+            )
+        }
+
+        item {
+            WebSettingsAccordionCard(
+                eyebrow = "AD & TRACKER PROTECTION",
+                title = "Lowkey Shield (Brave + uBlock)",
+                statusText = if (state.shieldConfig.shieldsEnabled) {
+                    "Active · ${state.shieldConfig.activeLayerCount}/4 layers · ${state.blockedTrackerCount} blocked this session"
+                } else {
+                    "Shields OFF · YouTube runs unfiltered"
+                },
+                leadingBadge = {
+                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Shield, contentDescription = null, tint = if (state.shieldConfig.shieldsEnabled) LowkeyLime else LowkeyMuted, modifier = Modifier.size(18.dp))
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Your Profile", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "Signed in as ${state.displayProfileName} · Saved permanently on device",
-                                color = LowkeyMuted,
-                                fontSize = 12.sp
+                    }
+                },
+                expanded = shieldExpanded,
+                onToggleExpand = { shieldExpanded = !shieldExpanded },
+                trailingAction = {
+                    Switch(
+                        checked = state.shieldConfig.shieldsEnabled,
+                        onCheckedChange = { viewModel.toggleKnownTrackerBlocking() }
+                    )
+                }
+            ) {
+                Text(
+                    text = "Integrates WebView request interception (uBlock host/endpoint filters), YouTube player JSON ad-pruning & auto-skip scriptlets, CSS element hiding, and nocookie isolation.",
+                    color = LowkeyMuted,
+                    fontSize = 11.sp
+                )
+                if (state.shieldConfig.shieldsEnabled) {
+                    ShieldLayerRow(
+                        title = "Ad & Tracker Host Blocker (uBlock)",
+                        subtitle = "Blocks doubleclick, googlesyndication, /pagead/, /api/stats/ads & ad streams",
+                        checked = state.shieldConfig.blockTrackersAndAds,
+                        onToggle = { viewModel.toggleShieldAds() }
+                    )
+                    ShieldLayerRow(
+                        title = "YouTube Ad Scriptlets & Auto-Skip",
+                        subtitle = "Strips adPlacements/playerAds JSON & skips pre/mid-roll overlays",
+                        checked = state.shieldConfig.youtubeScriptletsEnabled,
+                        onToggle = { viewModel.toggleShieldYouTubeScriptlets() }
+                    )
+                    ShieldLayerRow(
+                        title = "Cosmetic Element Hiding",
+                        subtitle = "Hides banner promos, companion ad slots & overlay containers",
+                        checked = state.shieldConfig.cosmeticFilteringEnabled,
+                        onToggle = { viewModel.toggleShieldCosmeticHiding() }
+                    )
+                    ShieldLayerRow(
+                        title = "Privacy Embed & Cookie Shield",
+                        subtitle = "Uses youtube-nocookie.com and disables third-party tracking cookies",
+                        checked = state.shieldConfig.blockThirdPartyCookies,
+                        onToggle = { viewModel.toggleShieldThirdPartyCookies() }
+                    )
+                    if (state.blockedTrackerCount > 0) {
+                        TextButton(onClick = { viewModel.resetShieldBlockedCount() }) {
+                            Text("Reset session counter", color = LowkeyIce)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            WebSettingsAccordionCard(
+                eyebrow = "APP PREFERENCE",
+                title = "Appearance",
+                statusText = activeThemeLabel,
+                leadingBadge = {
+                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Palette, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                expanded = appearanceExpanded,
+                onToggleExpand = { appearanceExpanded = !appearanceExpanded }
+            ) {
+                Text(
+                    text = "Choose a dark or light color palette matched to Lowkey web.",
+                    color = LowkeyMuted,
+                    fontSize = 12.sp
+                )
+                AppearanceSwatchGrid(
+                    selectedThemeId = state.appearanceThemeId,
+                    onSelectTheme = { viewModel.updateAppearanceTheme(it) }
+                )
+            }
+        }
+
+        item {
+            WebSettingsAccordionCard(
+                eyebrow = "YOUR PROFILE",
+                title = "Username & Greeting",
+                statusText = "Signed in as ${state.displayProfileName}",
+                leadingBadge = {
+                    Surface(shape = CircleShape, color = LowkeyLime, modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(profileInitial, color = LowkeyOnAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                        }
+                    }
+                },
+                expanded = profileExpanded,
+                onToggleExpand = { profileExpanded = !profileExpanded }
+            ) {
+                OutlinedTextField(
+                    value = profileInput,
+                    onValueChange = { if (it.length <= 32) profileInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Display name") },
+                    placeholder = { Text("Enter your name (e.g. Alex)") },
+                    singleLine = true
+                )
+                Button(
+                    onClick = { viewModel.saveProfileName(profileInput) },
+                    enabled = profileInput.trim().isNotEmpty(),
+                    colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = LowkeyOnAccent)
+                ) {
+                    Text("Save name", fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = "Phone clock greetings: 4:00 AM–11:59 AM Good Morning · 12:00 PM–4:00 PM Good Afternoon · 4:00 PM–9:59 PM Good Evening · 10:00 PM–4:00 AM Night Vibes.",
+                    color = LowkeyMuted,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        item {
+            WebSettingsAccordionCard(
+                eyebrow = "LOCATION & TASTE",
+                title = "Region & Audio Preferences",
+                statusText = "${state.selectedLocation.label} · ${state.selectedEra.label}",
+                leadingBadge = {
+                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Public, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                expanded = regionExpanded,
+                onToggleExpand = { regionExpanded = !regionExpanded }
+            ) {
+                Text("LOCATION", color = LowkeyMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RegionCatalog.presets.forEach { preset ->
+                        FilterChip(
+                            selected = preset.id == state.selectedLocation.id,
+                            onClick = { viewModel.updateRegion(preset.id) },
+                            label = { Text(preset.label) }
+                        )
+                    }
+                }
+                if (state.selectedLocation.styles.isNotEmpty()) {
+                    Text("REGIONAL STYLES", color = LowkeyMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.selectedLocation.styles.forEach { style ->
+                            FilterChip(
+                                selected = state.selectedStyles.contains(style),
+                                onClick = { viewModel.toggleRegionalStyle(style) },
+                                label = { Text(style) }
                             )
                         }
                     }
-                    OutlinedTextField(
-                        value = profileInput,
-                        onValueChange = { if (it.length <= 32) profileInput = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Display name") },
-                        placeholder = { Text("Enter your name (e.g. Alex)") },
-                        singleLine = true
-                    )
-                    Button(
-                        onClick = { viewModel.saveProfileName(profileInput) },
-                        enabled = profileInput.trim().isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = Color.Black)
-                    ) {
-                        Text("Save name", fontWeight = FontWeight.Bold)
-                    }
-                    Text(
-                        text = "Phone clock greetings: 4:00 AM–11:59 AM Good Morning · 12:00 PM–4:00 PM Good Afternoon · 4:00 PM–9:59 PM Good Evening · 10:00 PM–4:00 AM Night Vibes.",
-                        color = LowkeyMuted,
-                        fontSize = 11.sp
-                    )
                 }
-            }
-        }
-        item {
-            Text("Region & Audio Preferences", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text("Locked to selected region across Home & Spotube results.", color = LowkeyMuted, fontSize = 13.sp)
-        }
-        item {
-            Text("Location", fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RegionCatalog.presets.forEach { preset ->
-                    FilterChip(
-                        selected = preset.id == state.selectedLocation.id,
-                        onClick = { viewModel.updateRegion(preset.id) },
-                        label = { Text(preset.label) }
-                    )
-                }
-            }
-        }
-        if (state.selectedLocation.styles.isNotEmpty()) {
-            item {
-                Text("Regional Styles", fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
+                Text("MUSIC ERA", color = LowkeyMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.selectedLocation.styles.forEach { style ->
+                    EraStyle.entries.forEach { era ->
                         FilterChip(
-                            selected = state.selectedStyles.contains(style),
-                            onClick = { viewModel.toggleRegionalStyle(style) },
-                            label = { Text(style) }
+                            selected = era == state.selectedEra,
+                            onClick = { viewModel.updateEra(era) },
+                            label = { Text(era.label) }
                         )
                     }
                 }
             }
         }
+
         item {
-            Text("Music Era", fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                EraStyle.entries.forEach { era ->
-                    FilterChip(
-                        selected = era == state.selectedEra,
-                        onClick = { viewModel.updateEra(era) },
-                        label = { Text(era.label) }
-                    )
-                }
-            }
-        }
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Open-Source Search Platforms", fontWeight = FontWeight.SemiBold)
-                    Text("${state.enabledPlatformIds.size} / ${SearchPlatformId.entries.size} active", color = LowkeyMuted, fontSize = 12.sp)
-                }
-                if (state.enabledPlatformIds.size < SearchPlatformId.entries.size) {
-                    TextButton(onClick = { viewModel.enableAllPlatforms() }) {
-                        Text("Enable all", color = LowkeyLime)
+            WebSettingsAccordionCard(
+                eyebrow = "FREE & OPEN SOURCE",
+                title = "Open-Source Search Platforms",
+                statusText = "${state.enabledPlatformIds.size} / ${SearchPlatformId.entries.size} active",
+                leadingBadge = {
+                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Tune, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                        }
                     }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                },
+                expanded = platformsExpanded,
+                onToggleExpand = { platformsExpanded = !platformsExpanded },
+                trailingAction = if (state.enabledPlatformIds.size < SearchPlatformId.entries.size) {
+                    {
+                        TextButton(onClick = { viewModel.enableAllPlatforms() }) {
+                            Text("Enable all", color = LowkeyLime, fontSize = 12.sp)
+                        }
+                    }
+                } else null
+            ) {
                 SearchPlatformId.entries.forEach { platform ->
                     val enabled = platform.id in state.enabledPlatformIds
-                    Surface(shape = RoundedCornerShape(12.dp), color = LowkeyCard) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = LowkeySurface,
+                        border = BorderStroke(1.dp, if (enabled) LowkeyLime.copy(alpha = 0.45f) else LowkeyLine)
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -795,7 +1463,7 @@ private fun SettingsTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(platform.label, fontWeight = FontWeight.SemiBold)
+                                Text(platform.label, color = LowkeyText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 Text(platform.description, color = LowkeyMuted, fontSize = 11.sp)
                             }
                             Switch(
@@ -807,72 +1475,65 @@ private fun SettingsTab(
                 }
             }
         }
+
         item {
-            Text("Notification Media Player", fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
-            Button(onClick = onRequestNotificationPermission) {
-                Text("Enable Background Notification Controls")
-            }
-        }
-        item {
-            Surface(shape = RoundedCornerShape(16.dp), color = LowkeyCard) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("PC Server (server.py · Optional)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            val modeLabel = when {
-                                !state.usePcServer -> "Standalone On-Phone Mode active (no PC needed)"
-                                state.pcServerConnected == true -> "Connected to PC server.py"
-                                state.pcServerConnected == false -> "PC unreachable — YouTube auto-falls back to phone"
-                                else -> "Ready to connect to PC server.py"
-                            }
-                            Text(
-                                text = modeLabel,
-                                color = when {
-                                    state.pcServerConnected == true -> LowkeyLime
-                                    state.pcServerConnected == false -> Color(0xFFFFB74D)
-                                    else -> LowkeyMuted
-                                },
-                                fontSize = 12.sp
-                            )
+            WebSettingsAccordionCard(
+                eyebrow = "BACKGROUND & COMPANION",
+                title = "Notifications & PC Server (Optional)",
+                statusText = if (state.usePcServer) "PC server.py sync enabled" else "Standalone On-Phone Mode active",
+                leadingBadge = {
+                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Storage, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
                         }
-                        Switch(
-                            checked = state.usePcServer,
-                            onCheckedChange = { viewModel.toggleUsePcServer(it) }
-                        )
                     }
-                    Text(
-                        text = "Your phone searches YouTube and open-source providers independently by default. Turn this ON only if you want to fetch extra mixes from a PC running pc-server/run_pc_server.py (your phone profile & mixes stay separate and will never be overwritten).",
-                        color = LowkeyMuted,
-                        fontSize = 11.sp
+                },
+                expanded = advancedExpanded,
+                onToggleExpand = { advancedExpanded = !advancedExpanded }
+            ) {
+                Button(
+                    onClick = onRequestNotificationPermission,
+                    colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = LowkeyOnAccent)
+                ) {
+                    Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Enable Background Notification Controls", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+                HorizontalDivider(thickness = 1.dp, color = LowkeyLine)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("PC Server (server.py)", color = LowkeyText, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        val modeLabel = when {
+                            !state.usePcServer -> "Standalone On-Phone Mode active (no PC needed)"
+                            state.pcServerConnected == true -> "Connected to PC server.py"
+                            state.pcServerConnected == false -> "PC unreachable — YouTube auto-falls back to phone"
+                            else -> "Ready to connect to PC server.py"
+                        }
+                        Text(modeLabel, color = LowkeyMuted, fontSize = 11.sp)
+                    }
+                    Switch(checked = state.usePcServer, onCheckedChange = { viewModel.toggleUsePcServer(it) })
+                }
+                if (state.usePcServer) {
+                    OutlinedTextField(
+                        value = serverText,
+                        onValueChange = { serverText = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("PC Server URL (e.g. http://192.168.1.10:8000)") },
+                        singleLine = true
                     )
-                    if (state.usePcServer) {
-                        OutlinedTextField(
-                            value = serverText,
-                            onValueChange = { serverText = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("PC Server URL (e.g. http://192.168.1.10:8000)") },
-                            singleLine = true
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { viewModel.updateServerUrl(serverText) },
-                                colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = Color.Black)
-                            ) {
-                                Text("Save & Connect", fontWeight = FontWeight.Bold)
-                            }
-                            TextButton(onClick = { viewModel.fetchPcServerMixes(announce = true) }) {
-                                Text("Fetch PC Mixes", color = LowkeyIce)
-                            }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { viewModel.updateServerUrl(serverText) },
+                            colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = LowkeyOnAccent)
+                        ) {
+                            Text("Save & Connect", fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(onClick = { viewModel.fetchPcServerMixes(announce = true) }) {
+                            Text("Fetch PC Mixes", color = LowkeyIce)
                         }
                     }
                 }
@@ -882,296 +1543,583 @@ private fun SettingsTab(
 }
 
 @Composable
-private fun TrackRowItem(
-    track: TrackItem,
-    isActive: Boolean,
-    isOfflineSaved: Boolean,
-    onPlay: () -> Unit,
-    onQueue: () -> Unit,
-    onDownload: () -> Unit
+private fun ShieldLayerRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onToggle: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (isActive) Color(0xFF253226) else LowkeyCard,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onPlay)
+        shape = RoundedCornerShape(10.dp),
+        color = LowkeySurface,
+        border = BorderStroke(1.dp, LowkeyLine)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF242B38)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!track.artworkUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = track.artworkUrl,
-                        contentDescription = track.title,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                } else {
-                    Icon(Icons.Filled.MusicNote, contentDescription = null, tint = LowkeyLime)
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isActive) LowkeyLime else Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${track.artist} · ${track.provider}",
-                    color = if (track.isPreviewOnly) Color(0xFFF6C478) else LowkeyMuted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(onClick = onQueue) {
-                Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Add to queue")
-            }
-            if (!track.isLive) {
-                IconButton(onClick = onDownload, enabled = !isOfflineSaved) {
-                    Icon(
-                        imageVector = if (isOfflineSaved) Icons.Filled.DownloadDone else Icons.Filled.Download,
-                        contentDescription = "Save offline",
-                        tint = if (isOfflineSaved) LowkeyLime else LowkeyMuted
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MiniPlayerBar(
-    track: TrackItem,
-    isPlaying: Boolean,
-    progressFraction: Float,
-    onOpenPlayer: () -> Unit,
-    onPlayPause: () -> Unit,
-    onNext: () -> Unit,
-    onPrev: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenPlayer)
-            .background(Color(0xFF1A202B))
-    ) {
-        LinearProgressIndicator(
-            progress = { progressFraction },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.dp),
-            color = LowkeyLime,
-            trackColor = Color(0xFF2B3444)
-        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(LowkeyCard),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!track.artworkUrl.isNullOrBlank()) {
-                    AsyncImage(model = track.artworkUrl, contentDescription = track.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                } else {
-                    Icon(Icons.Filled.MusicNote, contentDescription = null, tint = LowkeyLime)
-                }
-            }
-            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(track.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = LowkeyMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, color = LowkeyText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                Text(subtitle, color = LowkeyMuted, fontSize = 11.sp)
             }
-            IconButton(onClick = onPrev) { Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous") }
-            IconButton(
-                onClick = onPlayPause,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(LowkeyLime)
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = Color.Black
-                )
-            }
-            IconButton(onClick = onNext) { Icon(Icons.Filled.SkipNext, contentDescription = "Next") }
+            Switch(checked = checked, onCheckedChange = { onToggle() })
         }
     }
 }
 
-@Composable
-private fun FullPlayerSheetContent(
-    state: LowkeyUiState,
-    viewModel: LowkeyViewModel,
-    onDismiss: () -> Unit
-) {
-    val current = state.currentTrack
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(state.activePlaylistName.ifBlank { "Now Playing" }, color = LowkeyLime, fontWeight = FontWeight.SemiBold)
-            IconButton(onClick = onDismiss) {
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Collapse")
-            }
-        }
-        if (current != null) {
-            Text(current.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-            Text(current.artist, color = LowkeyMuted, fontSize = 14.sp)
-
-            val dur = state.durationMs.coerceAtLeast(1L)
-            Slider(
-                value = (state.positionMs.toFloat() / dur).coerceIn(0f, 1f),
-                onValueChange = { fraction -> viewModel.seekTo((fraction * dur).toLong()) }
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { viewModel.toggleShuffle() }) {
-                    Icon(
-                        imageVector = Icons.Filled.Shuffle,
-                        contentDescription = if (state.shuffleEnabled) "Shuffle On" else "Shuffle Off",
-                        tint = if (state.shuffleEnabled) LowkeyLime else LowkeyMuted
-                    )
-                }
-                IconButton(onClick = { viewModel.skipPrevious() }) {
-                    Icon(Icons.Filled.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(32.dp))
-                }
-                Spacer(Modifier.width(14.dp))
-                IconButton(
-                    onClick = { viewModel.togglePlayPause() },
-                    modifier = Modifier
-                        .size(62.dp)
-                        .clip(CircleShape)
-                        .background(LowkeyLime)
-                ) {
-                    Icon(
-                        imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (state.isPlaying) "Pause" else "Play",
-                        tint = Color.Black,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-                Spacer(Modifier.width(14.dp))
-                IconButton(onClick = { viewModel.skipNext() }) {
-                    Icon(Icons.Filled.SkipNext, contentDescription = "Next", modifier = Modifier.size(32.dp))
-                }
-                IconButton(onClick = { viewModel.toggleRepeat() }) {
-                    Icon(
-                        imageVector = Icons.Filled.Repeat,
-                        contentDescription = if (state.repeatEnabled) "Repeat On" else "Repeat Off",
-                        tint = if (state.repeatEnabled) LowkeyLime else LowkeyMuted
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { viewModel.toggleMute() }) {
-                    Icon(
-                        imageVector = if (state.volume <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = "Mute volume"
-                    )
-                }
-                Slider(
-                    value = state.volume,
-                    onValueChange = { viewModel.setVolume(it) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        Text("Up Next (${state.queue.size})", fontWeight = FontWeight.Bold)
-        LazyColumn(modifier = Modifier.height(210.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(state.queue) { idx, item ->
-                val saved = state.offlineTracks.any { it.id == item.id }
-                TrackRowItem(
-                    track = item,
-                    isActive = idx == state.currentQueueIndex,
-                    isOfflineSaved = saved,
-                    onPlay = { viewModel.playQueue(state.queue, idx, state.activePlaylistName, state.activePlaylistName) },
-                    onQueue = {},
-                    onDownload = { viewModel.downloadOffline(item) }
-                )
-            }
+private class NonInteractivePlayerWebView(context: Context) : WebView(context) {
+    var keepAliveInBackground: Boolean = true
+    override fun onTouchEvent(event: MotionEvent?): Boolean = false
+    override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = false
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        if (keepAliveInBackground && visibility != View.VISIBLE) {
+            super.onWindowVisibilityChanged(View.VISIBLE)
+        } else {
+            super.onWindowVisibilityChanged(visibility)
         }
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun YouTubeForegroundPlayerScreen(
+private fun UnifiedYouTubeWebViewStage(
     video: YouTubeItem,
-    onEnterPiP: () -> Unit,
-    onClose: () -> Unit
+    shieldConfig: ShieldConfig,
+    initialVolume: Float,
+    isVideoEnabled: Boolean,
+    isExpanded: Boolean,
+    dockedBounds: Rect?,
+    jsCommands: SharedFlow<String>,
+    onRequestBlocked: () -> Unit,
+    onProgress: (Long, Long, Boolean) -> Unit,
+    onEnded: () -> Unit,
+    onEmbedRestricted: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(LowkeySurface)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(video.title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton(onClick = onEnterPiP) {
-                Icon(Icons.Filled.PictureInPictureAlt, contentDescription = "Picture in Picture")
+    val density = LocalDensity.current
+    val latestConfig by rememberUpdatedState(shieldConfig)
+    val latestVolume by rememberUpdatedState(initialVolume)
+    val latestVideoEnabled by rememberUpdatedState(isVideoEnabled)
+    val latestOnBlocked by rememberUpdatedState(onRequestBlocked)
+    val latestOnProgress by rememberUpdatedState(onProgress)
+    val latestOnEnded by rememberUpdatedState(onEnded)
+    val latestOnEmbedRestricted by rememberUpdatedState(onEmbedRestricted)
+    var webViewRef by remember { mutableStateOf<NonInteractivePlayerWebView?>(null) }
+    var lastLoadedUrl by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(webViewRef, jsCommands) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        jsCommands.collect { script ->
+            if (script.startsWith("__LOAD_URL__:")) {
+                val targetUrl = script.removePrefix("__LOAD_URL__:")
+                if (targetUrl.isNotBlank() && targetUrl != lastLoadedUrl) {
+                    lastLoadedUrl = targetUrl
+                    wv.loadUrl(targetUrl, mapOf("Referer" to LowkeyShieldEngine.EMBED_REFERER))
+                }
+            } else {
+                wv.evaluateJavascript(script, null)
             }
-            TextButton(onClick = onClose) { Text("Close") }
         }
+    }
+
+    LaunchedEffect(webViewRef, video.videoId, shieldConfig) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        CookieManager.getInstance().setAcceptThirdPartyCookies(
+            wv,
+            !shieldConfig.shieldsEnabled || !shieldConfig.blockThirdPartyCookies
+        )
+        val embedUrl = LowkeyShieldEngine.buildEmbedUrl(video.videoId, shieldConfig)
+        if (embedUrl != lastLoadedUrl) {
+            lastLoadedUrl = embedUrl
+            wv.loadUrl(embedUrl, mapOf("Referer" to LowkeyShieldEngine.EMBED_REFERER))
+        }
+    }
+
+    val stageModifier = if (!isVideoEnabled) {
+        modifier
+            .size(1.dp)
+            .alpha(0.01f)
+    } else if (isExpanded) {
+        modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    } else if (dockedBounds != null && dockedBounds.width > 0f && dockedBounds.height > 0f) {
+        val wDp = with(density) { dockedBounds.width.toDp() }
+        val hDp = with(density) { dockedBounds.height.toDp() }
+        modifier
+            .offset { IntOffset(dockedBounds.left.roundToInt(), dockedBounds.top.roundToInt()) }
+            .size(width = wDp, height = hDp)
+            .background(Color.Black)
+            .border(1.dp, LowkeyLime.copy(alpha = 0.65f))
+    } else {
+        modifier.size(0.dp)
+    }
+
+    val isEmulatorDevice = remember {
+        Build.HARDWARE.contains("ranchu", ignoreCase = true) ||
+            Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
+            Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
+            Build.FINGERPRINT.contains("emulator", ignoreCase = true) ||
+            Build.MODEL.contains("sdk_gphone", ignoreCase = true)
+    }
+
+    LaunchedEffect(webViewRef, isExpanded, dockedBounds) {
+        webViewRef?.requestLayout()
+    }
+
+    Box(modifier = stageModifier) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                WebView(ctx).apply {
+                NonInteractivePlayerWebView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    isClickable = false
+                    setBackgroundColor(android.graphics.Color.BLACK)
                     settings.javaScriptEnabled = true
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.domStorageEnabled = true
-                    webChromeClient = WebChromeClient()
-                    webViewClient = WebViewClient()
-                    val embedHtml = """
-                        <!doctype html>
-                        <html><body style="margin:0;background:#000;">
-                        <iframe width="100%" height="100%" style="position:fixed;inset:0;border:0;"
-                            src="https://www.youtube.com/embed/${video.videoId}?autoplay=1&playsinline=1"
-                            allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
-                        </body></html>
-                    """.trimIndent()
-                    loadDataWithBaseURL("https://www.youtube.com", embedHtml, "text/html", "utf-8", null)
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
+                    var lastProgressLogMs = 0L
+                    addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun onProgress(
+                                currentSec: Double,
+                                durationSec: Double,
+                                playing: Boolean,
+                                videoWidth: Int,
+                                videoHeight: Int,
+                                rectW: Int,
+                                rectH: Int
+                            ) {
+                                val now = System.currentTimeMillis()
+                                if (now - lastProgressLogMs >= 2500L) {
+                                    lastProgressLogMs = now
+                                    Log.d(
+                                        "LowkeyYT",
+                                        "pos=${currentSec.toInt()}s/${durationSec.toInt()}s playing=$playing video=${videoWidth}x${videoHeight} rect=${rectW}x${rectH} hw=$isHardwareAccelerated"
+                                    )
+                                }
+                                post {
+                                    latestOnProgress(
+                                        (currentSec * 1000.0).toLong(),
+                                        (durationSec * 1000.0).toLong(),
+                                        playing
+                                    )
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun onEnded() {
+                                post { latestOnEnded() }
+                            }
+
+                            @JavascriptInterface
+                            fun onEmbedRestricted() {
+                                post { latestOnEmbedRestricted() }
+                            }
+                        },
+                        "LowkeyBridge"
+                    )
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(
+                        this,
+                        !latestConfig.shieldsEnabled || !latestConfig.blockThirdPartyCookies
+                    )
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                            val msg = consoleMessage?.message().orEmpty()
+                            if (msg.contains("error", ignoreCase = true) || msg.contains("lowkey", ignoreCase = true)) {
+                                Log.d("LowkeyYT", "JS: $msg")
+                            }
+                            return super.onConsoleMessage(consoleMessage)
+                        }
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): WebResourceResponse? {
+                            val verdict = LowkeyShieldEngine.shouldBlockRequest(
+                                request?.url?.toString(),
+                                latestConfig
+                            )
+                            if (verdict.blocked) {
+                                latestOnBlocked()
+                                return LowkeyShieldEngine.buildEmptyInterceptResponse(verdict)
+                            }
+                            return super.shouldInterceptRequest(view, request)
+                        }
+
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): Boolean {
+                            val url = request?.url?.toString().orEmpty()
+                            return !(url.contains("/embed/") && (url.contains("youtube.com") || url.contains("youtube-nocookie.com")))
+                        }
+
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                            super.onPageStarted(view, url, favicon)
+                            val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(isEmulatorDevice)
+                            if (codecJs.isNotBlank()) view?.evaluateJavascript(codecJs, null)
+                            val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(latestConfig)
+                            if (shieldJs.isNotBlank()) view?.evaluateJavascript(shieldJs, null)
+                            view?.evaluateJavascript(
+                                LowkeyShieldEngine.buildChromeFreePlayerBridgeScript(
+                                    initialVolume = latestVolume,
+                                    audioOnlyMode = !latestVideoEnabled
+                                ),
+                                null
+                            )
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(isEmulatorDevice)
+                            if (codecJs.isNotBlank()) view?.evaluateJavascript(codecJs, null)
+                            val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(latestConfig)
+                            if (shieldJs.isNotBlank()) view?.evaluateJavascript(shieldJs, null)
+                            view?.evaluateJavascript(
+                                LowkeyShieldEngine.buildChromeFreePlayerBridgeScript(
+                                    initialVolume = latestVolume,
+                                    audioOnlyMode = !latestVideoEnabled
+                                ),
+                                null
+                            )
+                        }
+                    }
+                    webViewRef = this
                 }
+            },
+            onRelease = { wv ->
+                (wv as? NonInteractivePlayerWebView)?.keepAliveInBackground = false
+                wv.stopLoading()
+                wv.loadUrl("about:blank")
+                wv.destroy()
             }
         )
+    }
+}
+
+private class RestrictedBrowserWebView(context: Context) : WebView(context) {
+    var keepAliveInBackground: Boolean = true
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        if (keepAliveInBackground && visibility != View.VISIBLE) {
+            super.onWindowVisibilityChanged(View.VISIBLE)
+        } else {
+            super.onWindowVisibilityChanged(visibility)
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun LowkeyShieldBrowserOverlay(
+    video: YouTubeItem,
+    shieldConfig: ShieldConfig,
+    blockedCount: Int,
+    onToggleShield: () -> Unit,
+    onRequestBlocked: () -> Unit,
+    onBrowserState: (String, Boolean) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val latestConfig by rememberUpdatedState(shieldConfig)
+    val latestOnBlocked by rememberUpdatedState(onRequestBlocked)
+    val latestOnBrowserState by rememberUpdatedState(onBrowserState)
+    var webViewRef by remember { mutableStateOf<RestrictedBrowserWebView?>(null) }
+    var currentUrl by remember(video.videoId) { mutableStateOf(LowkeyShieldEngine.buildBrowserUrl(video.videoId)) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
+    var pageLoading by remember { mutableStateOf(true) }
+
+    val isEmulatorDevice = remember {
+        Build.HARDWARE.contains("ranchu", ignoreCase = true) ||
+            Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
+            Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
+            Build.FINGERPRINT.contains("emulator", ignoreCase = true) ||
+            Build.MODEL.contains("sdk_gphone", ignoreCase = true)
+    }
+
+    BackHandler(enabled = true) {
+        val wv = webViewRef
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+        } else {
+            onClose()
+        }
+    }
+
+    LaunchedEffect(webViewRef, video.videoId, shieldConfig) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        CookieManager.getInstance().setAcceptThirdPartyCookies(
+            wv,
+            !shieldConfig.shieldsEnabled || !shieldConfig.blockThirdPartyCookies
+        )
+        val targetUrl = LowkeyShieldEngine.buildBrowserUrl(video.videoId)
+        currentUrl = targetUrl
+        wv.loadUrl(targetUrl)
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxSize()
+            .background(LowkeyBg),
+        color = LowkeyBg
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Surface(color = LowkeySurface) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val wv = webViewRef
+                                if (wv != null && wv.canGoBack()) wv.goBack() else onClose()
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = if (canGoBack) "Back" else "Close browser",
+                                tint = LowkeyText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { webViewRef?.takeIf { it.canGoForward() }?.goForward() },
+                            enabled = canGoForward,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = "Forward",
+                                tint = if (canGoForward) LowkeyText else LowkeyMuted.copy(alpha = 0.35f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = LowkeyCard,
+                            border = BorderStroke(1.dp, LowkeyLine),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = "HTTPS",
+                                    tint = LowkeyLime,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                val hostLabel = runCatching { Uri.parse(currentUrl).host }.getOrNull().orEmpty()
+                                val cleanHost = hostLabel.ifBlank { "m.youtube.com" }
+                                Text(
+                                    text = "$cleanHost · Restricted video",
+                                    color = LowkeyText,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (shieldConfig.shieldsEnabled) LowkeyLime.copy(alpha = 0.16f) else LowkeyCard,
+                            border = BorderStroke(
+                                1.dp,
+                                if (shieldConfig.shieldsEnabled) LowkeyLime.copy(alpha = 0.55f) else LowkeyLine
+                            ),
+                            modifier = Modifier.clickable {
+                                onToggleShield()
+                                webViewRef?.reload()
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Shield,
+                                    contentDescription = "Toggle Lowkey Shield",
+                                    tint = if (shieldConfig.shieldsEnabled) LowkeyLime else LowkeyMuted,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (shieldConfig.shieldsEnabled) "$blockedCount" else "OFF",
+                                    color = if (shieldConfig.shieldsEnabled) LowkeyLime else LowkeyMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { webViewRef?.reload() },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Reload page",
+                                tint = LowkeyText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Close Shield Browser",
+                                tint = LowkeyText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (pageLoading) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp),
+                            color = LowkeyLime,
+                            trackColor = LowkeyCard
+                        )
+                    } else {
+                        HorizontalDivider(thickness = 1.dp, color = LowkeyLine)
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            ) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        RestrictedBrowserWebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                            isFocusable = true
+                            isFocusableInTouchMode = true
+                            isClickable = true
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            settings.javaScriptEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.domStorageEnabled = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            addJavascriptInterface(
+                                object {
+                                    @JavascriptInterface
+                                    fun onBrowserState(title: String, url: String, playing: Boolean) {
+                                        post {
+                                            if (url.isNotBlank()) currentUrl = url
+                                            canGoBack = canGoBack()
+                                            canGoForward = canGoForward()
+                                            latestOnBrowserState(title, playing)
+                                        }
+                                    }
+                                },
+                                "LowkeyBrowserBridge"
+                            )
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(
+                                this,
+                                !latestConfig.shieldsEnabled || !latestConfig.blockThirdPartyCookies
+                            )
+                            webChromeClient = WebChromeClient()
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): WebResourceResponse? {
+                                    val verdict = LowkeyShieldEngine.shouldBlockRequest(
+                                        request?.url?.toString(),
+                                        latestConfig
+                                    )
+                                    if (verdict.blocked) {
+                                        latestOnBlocked()
+                                        return LowkeyShieldEngine.buildEmptyInterceptResponse(verdict)
+                                    }
+                                    return super.shouldInterceptRequest(view, request)
+                                }
+
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val target = request?.url?.toString().orEmpty()
+                                    if (LowkeyShieldEngine.isSafeBrowserUrl(target)) {
+                                        currentUrl = target
+                                        return false
+                                    }
+                                    return true
+                                }
+
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    pageLoading = true
+                                    if (!url.isNullOrBlank()) currentUrl = url
+                                    canGoBack = view?.canGoBack() == true
+                                    canGoForward = view?.canGoForward() == true
+                                    val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(isEmulatorDevice)
+                                    if (codecJs.isNotBlank()) view?.evaluateJavascript(codecJs, null)
+                                    val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(latestConfig)
+                                    if (shieldJs.isNotBlank()) view?.evaluateJavascript(shieldJs, null)
+                                    view?.evaluateJavascript(LowkeyShieldEngine.buildBrowserBridgeScript(), null)
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    pageLoading = false
+                                    if (!url.isNullOrBlank()) currentUrl = url
+                                    canGoBack = view?.canGoBack() == true
+                                    canGoForward = view?.canGoForward() == true
+                                    val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(isEmulatorDevice)
+                                    if (codecJs.isNotBlank()) view?.evaluateJavascript(codecJs, null)
+                                    val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(latestConfig)
+                                    if (shieldJs.isNotBlank()) view?.evaluateJavascript(shieldJs, null)
+                                    view?.evaluateJavascript(LowkeyShieldEngine.buildBrowserBridgeScript(), null)
+                                }
+                            }
+                            webViewRef = this
+                        }
+                    },
+                    onRelease = { wv ->
+                        (wv as? RestrictedBrowserWebView)?.keepAliveInBackground = false
+                        wv.stopLoading()
+                        wv.loadUrl("about:blank")
+                        wv.destroy()
+                    }
+                )
+            }
+        }
     }
 }

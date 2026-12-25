@@ -33,6 +33,40 @@ enum class SearchPlatformId(val id: String, val label: String, val description: 
     }
 }
 
+data class SearchPlatformFilterOption(
+    val id: String,
+    val label: String
+)
+
+object SearchFilterCatalog {
+    val options: List<SearchPlatformFilterOption> = listOf(
+        SearchPlatformFilterOption("all", "All platforms"),
+        SearchPlatformFilterOption("spotube", "Spotube (All open)"),
+        SearchPlatformFilterOption("audius", "Audius"),
+        SearchPlatformFilterOption("archive", "Internet Archive"),
+        SearchPlatformFilterOption("radio", "Open Radio"),
+        SearchPlatformFilterOption("podcasts", "Open Podcasts"),
+        SearchPlatformFilterOption("musicbrainz", "MusicBrainz"),
+        SearchPlatformFilterOption("catalog", "Music Catalog"),
+        SearchPlatformFilterOption("youtube", "YouTube"),
+        SearchPlatformFilterOption("local", "Local library")
+    )
+
+    fun labelFor(id: String): String = options.firstOrNull { it.id == id }?.label ?: "All platforms"
+}
+
+sealed interface UnifiedSearchEntry {
+    val keyId: String
+
+    data class Audio(val track: TrackItem) : UnifiedSearchEntry {
+        override val keyId: String get() = "audio:${track.id}"
+    }
+
+    data class Video(val video: YouTubeItem) : UnifiedSearchEntry {
+        override val keyId: String get() = "yt:${video.videoId}"
+    }
+}
+
 data class TrackItem(
     val id: String,
     val title: String,
@@ -93,13 +127,45 @@ data class PlaylistMix(
     val seedQueries: List<String> = listOf(query)
 )
 
+data class SavedPlaylist(
+    val id: String,
+    val name: String,
+    val query: String,
+    val mood: String
+) {
+    fun toPlaylistMix(): PlaylistMix = PlaylistMix(
+        id = id,
+        name = name,
+        subtitle = mood.ifBlank { "Your playlist" },
+        query = query.ifBlank { name },
+        badge = mood.ifBlank { "YOUR MIX" }.uppercase().take(16)
+    )
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("query", query)
+        put("mood", mood)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): SavedPlaylist = SavedPlaylist(
+            id = obj.optString("id"),
+            name = obj.optString("name"),
+            query = obj.optString("query"),
+            mood = obj.optString("mood")
+        )
+    }
+}
+
 data class YouTubeItem(
     val videoId: String,
     val title: String,
     val channelTitle: String,
     val duration: String,
     val thumbnailUrl: String,
-    val sourceUrl: String
+    val sourceUrl: String,
+    val isEmbedRestricted: Boolean = false
 )
 
 data class RegionPreset(

@@ -1,4 +1,4 @@
-export const APP_VERSION = "v114";
+export const APP_VERSION = "v117";
 
 export const SEARCH_PLATFORMS = [
   { id: "spotube", label: "Spotube", optionLabel: "Spotube (All open)", description: "Hybrid open-provider stream aggregator & Spotube Bridge", badge: "Spotube", category: "Open Streamer" },
