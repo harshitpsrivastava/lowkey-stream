@@ -12,6 +12,7 @@ import {
   regionalPresetCatalog
 } from "../src/config.js";
 import {
+  buildClientSearchRecommendationPlaylist,
   deriveCollageSearchQuery,
   escapeHtml,
   extractUniqueCollageUrls,
@@ -20,8 +21,12 @@ import {
   hasLocalPythonBackend,
   interleaveSearchBuckets,
   isHostCoolingDown,
+  isSingleMusicTrack,
   isTrackPreviewOnly,
   markHostCooldown,
+  parseGitHubLatestApkRelease,
+  parseRemoteWebVersion,
+  compareVersionNumbers,
   resetHostCooldowns,
   resolveGreetingSlotForHour,
   safeExternalUrl,
@@ -218,4 +223,47 @@ test("extractYoutubeVideoId & normalizePipedVideoItem support static YouTube mir
   assert.equal(normalized.duration, "2:53");
   assert.equal(normalized.channelUrl, "https://www.youtube.com/channel/UC56gTxNs4f9xZ7Pa2i5xNzg");
   assert.equal(normalized.artworkUrl, "https://i.ytimg.com/vi/BddP6PYo2gs/hqdefault.jpg");
+});
+
+test("isSingleMusicTrack rejects 30-40 minute mixes/jukeboxes and keeps individual songs", () => {
+  assert.equal(isSingleMusicTrack({ title: "Kesariya - Official Audio", duration: "4:28" }), true);
+  assert.equal(isSingleMusicTrack({ title: "Late Night Sukoon [30 Mins Deep Chill Mix]", duration: "29:41" }), false);
+  assert.equal(isSingleMusicTrack({ title: "2000s Hindi Nonstop Jukebox", duration: "42:10" }), false);
+  assert.equal(isSingleMusicTrack({ title: "Short Teaser", duration: "0:28" }), false);
+});
+
+test("buildClientSearchRecommendationPlaylist builds single-song YouTube seeds from recent searches", () => {
+  assert.equal(buildClientSearchRecommendationPlaylist([]), null);
+  const mix = buildClientSearchRecommendationPlaylist(["kesariya audio", "galsun"], { location: "IN" });
+  assert.equal(mix.id, "search-based-for-you");
+  assert.match(mix.name, /For Your Searches/i);
+  assert.ok(mix.seedQueries.length >= 3 && mix.seedQueries.length <= 4);
+  assert.ok(mix.seedQueries.some((q) => /kesariya/i.test(q)));
+  assert.ok(mix.seedQueries.some((q) => /galsun/i.test(q)));
+});
+
+test("GitHub update helpers parse versions, compare semver/v-tags, and pick APK assets", () => {
+  assert.equal(parseRemoteWebVersion('export const APP_VERSION = "v119";'), "v119");
+  assert.equal(parseRemoteWebVersion("const x = 1;"), null);
+  assert.equal(compareVersionNumbers("v118", "v117"), 1);
+  assert.equal(compareVersionNumbers("v118", "v118"), 0);
+  assert.equal(compareVersionNumbers("v1.2.1", "1.2.0"), 1);
+  assert.equal(compareVersionNumbers("v1.1.0", "1.2.0"), -1);
+
+  const rel = parseGitHubLatestApkRelease([
+    { tag_name: "v9.9.9", draft: true, assets: [] },
+    {
+      tag_name: "v1.3.0",
+      name: "Lowkey v1.3.0",
+      draft: false,
+      prerelease: true,
+      html_url: "https://github.com/harshitpsrivastava/lowkey-stream/releases/tag/v1.3.0",
+      assets: [
+        { name: "app-debug.apk", size: 9000000, browser_download_url: "https://github.com/harshitpsrivastava/lowkey-stream/releases/download/v1.3.0/app-debug.apk" }
+      ]
+    }
+  ]);
+  assert.equal(rel.tagName, "v1.3.0");
+  assert.equal(rel.apkName, "app-debug.apk");
+  assert.match(rel.apkUrl, /app-debug\.apk$/);
 });

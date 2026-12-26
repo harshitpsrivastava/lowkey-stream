@@ -1,5 +1,8 @@
 package com.lowkey.music.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -8,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +57,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,8 +74,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,15 +95,19 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
 import com.lowkey.music.model.PlaylistMix
 import com.lowkey.music.model.TrackItem
+import com.lowkey.music.model.UnifiedSearchEntry
 import com.lowkey.music.model.YouTubeItem
 import com.lowkey.music.ui.LowkeyUiState
 import com.lowkey.music.ui.LowkeyViewModel
@@ -117,6 +128,7 @@ import com.lowkey.music.ui.theme.LowkeySurface
 import com.lowkey.music.ui.theme.LowkeyText
 import com.lowkey.music.ui.theme.lowkeyThemeOptions
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 fun formatPlaybackClock(ms: Long): String {
     val totalSec = (ms.coerceAtLeast(0L) / 1000L).toInt()
@@ -421,6 +433,7 @@ fun FeaturedHeroCard(
     mix: PlaylistMix,
     subtitle: String,
     eraLabel: String,
+    collageUrls: List<String> = emptyList(),
     onPlayClick: () -> Unit
 ) {
     Surface(
@@ -455,7 +468,39 @@ fun FeaturedHeroCard(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SunriseArtBox(caption = mix.badge.ifBlank { "MADE\nFOR YOU" }, boxSize = 104.dp)
+                if (collageUrls.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(104.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+                    ) {
+                        PlaylistCollageArt(
+                            collageUrls = collageUrls,
+                            mix = mix,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xB80A0C0B),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(6.dp)
+                        ) {
+                            Text(
+                                text = mix.badge.ifBlank { "MIX" }.uppercase(),
+                                color = Color(0xFFF4F6EE),
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                } else {
+                    SunriseArtBox(caption = mix.badge.ifBlank { "MADE\nFOR YOU" }, boxSize = 104.dp)
+                }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
                         text = "MADE FOR YOU ✦",
@@ -481,7 +526,7 @@ fun FeaturedHeroCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Spotube ready · Open audio · $eraLabel",
+                        text = "YouTube & open audio · $eraLabel",
                         color = LowkeyMuted,
                         fontSize = 10.sp
                     )
@@ -605,10 +650,92 @@ fun ProceduralMixArtCanvas(mix: PlaylistMix, modifier: Modifier = Modifier) {
     )
 }
 
+@Composable
+fun PlaylistCollageArt(
+    collageUrls: List<String>,
+    mix: PlaylistMix,
+    modifier: Modifier = Modifier
+) {
+    val cleanUrls = remember(collageUrls) {
+        collageUrls.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(4)
+    }
+    Box(modifier = modifier) {
+        ProceduralMixArtCanvas(mix = mix, modifier = Modifier.fillMaxSize())
+        when {
+            cleanUrls.size >= 2 -> {
+                val tl = cleanUrls[0]
+                val tr = cleanUrls[1]
+                val bl = cleanUrls[2 % cleanUrls.size]
+                val br = cleanUrls[3 % cleanUrls.size]
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                            AsyncImage(
+                                model = tl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Box(modifier = Modifier.width(1.dp).fillMaxSize().background(Color(0x550A0C0B)))
+                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                            AsyncImage(
+                                model = tr,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    Box(modifier = Modifier.height(1.dp).fillMaxWidth().background(Color(0x550A0C0B)))
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                            AsyncImage(
+                                model = bl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Box(modifier = Modifier.width(1.dp).fillMaxSize().background(Color(0x550A0C0B)))
+                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                            AsyncImage(
+                                model = br,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x880A0C0B))))
+                )
+            }
+            cleanUrls.size == 1 -> {
+                AsyncImage(
+                    model = cleanUrls[0],
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x880A0C0B))))
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WebMixCard(
     mix: PlaylistMix,
+    collageUrls: List<String> = emptyList(),
     isDeleteReady: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -633,7 +760,7 @@ fun WebMixCard(
                     .aspectRatio(1.42f)
                     .clip(RoundedCornerShape(8.dp))
             ) {
-                ProceduralMixArtCanvas(mix = mix, modifier = Modifier.fillMaxSize())
+                PlaylistCollageArt(collageUrls = collageUrls, mix = mix, modifier = Modifier.fillMaxSize())
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = Color(0xA60C0E0C),
@@ -893,6 +1020,7 @@ fun WebTrackRowItem(
     track: TrackItem,
     isActive: Boolean,
     isOfflineSaved: Boolean,
+    isDownloading: Boolean = false,
     onPlay: () -> Unit,
     onQueue: () -> Unit,
     onDownload: () -> Unit
@@ -976,13 +1104,21 @@ fun WebTrackRowItem(
                 Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = "Add to queue", tint = LowkeyMuted, modifier = Modifier.size(18.dp))
             }
             if (!track.isLive) {
-                IconButton(onClick = onDownload, enabled = !isOfflineSaved, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = if (isOfflineSaved) Icons.Filled.DownloadDone else Icons.Filled.Download,
-                        contentDescription = "Save offline",
-                        tint = if (isOfflineSaved) LowkeyLime else LowkeyMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
+                IconButton(onClick = onDownload, enabled = !isOfflineSaved && !isDownloading, modifier = Modifier.size(34.dp)) {
+                    if (isDownloading) {
+                        CircularProgressIndicator(
+                            color = LowkeyLime,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isOfflineSaved) Icons.Filled.DownloadDone else Icons.Filled.Download,
+                            contentDescription = "Save offline",
+                            tint = if (isOfflineSaved) LowkeyLime else LowkeyMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
@@ -993,7 +1129,8 @@ fun WebTrackRowItem(
 fun UnifiedYouTubeRowItem(
     video: YouTubeItem,
     isActive: Boolean,
-    onPlay: () -> Unit
+    onPlay: () -> Unit,
+    onQueue: (() -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -1070,6 +1207,16 @@ fun UnifiedYouTubeRowItem(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
+                }
+            }
+            if (onQueue != null) {
+                IconButton(onClick = onQueue, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.QueueMusic,
+                        contentDescription = "Add to queue",
+                        tint = LowkeyMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
             Surface(
@@ -1188,10 +1335,42 @@ fun WebMiniPlayerBar(
     onNext: () -> Unit,
     onPrev: () -> Unit
 ) {
+    val density = LocalDensity.current
+    val expandSwipeThresholdPx = with(density) { 18.dp.toPx() }
+    var miniDragDeltaY by remember { mutableFloatStateOf(0f) }
+    var miniSwipeTriggered by remember { mutableStateOf(false) }
+
     Surface(color = LowkeySurface) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .pointerInput(onOpenPlayer, expandSwipeThresholdPx) {
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            miniDragDeltaY = 0f
+                            miniSwipeTriggered = false
+                        },
+                        onDragEnd = {
+                            if (!miniSwipeTriggered && miniDragDeltaY <= -(expandSwipeThresholdPx * 0.65f)) {
+                                onOpenPlayer()
+                            }
+                            miniDragDeltaY = 0f
+                            miniSwipeTriggered = false
+                        },
+                        onDragCancel = {
+                            miniDragDeltaY = 0f
+                            miniSwipeTriggered = false
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            miniDragDeltaY += dragAmount
+                            if (!miniSwipeTriggered && miniDragDeltaY <= -expandSwipeThresholdPx) {
+                                change.consume()
+                                miniSwipeTriggered = true
+                                onOpenPlayer()
+                            }
+                        }
+                    )
+                }
                 .clickable(onClick = onOpenPlayer)
         ) {
             MiniProgressLine(isYouTubeActive = isYouTubeActive, progressState = progressState)
@@ -1302,69 +1481,116 @@ fun WebExpandedPlayerOverlay(
     val overlayMuted = if (showLiveVideo) Color(0xFFC5CEC8) else LowkeyMuted
     val pillBg = if (showLiveVideo) Color(0x99121814) else LowkeyCard
     val pillBorder = if (showLiveVideo) Color(0x38FFFFFF) else LowkeyLine
-    val queueCount = if (isYouTube) state.youtubeQueue.size else state.queue.size
+    val queueCount = state.queue.size
+
+    val density = LocalDensity.current
+    val collapseThresholdPx = with(density) { 56.dp.toPx() }
+    val dragOffsetY = remember { Animatable(0f) }
+    var currentDragY by remember { mutableFloatStateOf(0f) }
+    val coroutineScope = rememberCoroutineScope()
+
+    val swipeCollapseModifier = Modifier.pointerInput(showQueueView, collapseThresholdPx) {
+        detectVerticalDragGestures(
+            onDragStart = {
+                currentDragY = 0f
+            },
+            onDragEnd = {
+                val shouldCollapse = currentDragY >= collapseThresholdPx
+                currentDragY = 0f
+                coroutineScope.launch {
+                    if (shouldCollapse) {
+                        dragOffsetY.snapTo(0f)
+                        onDismiss()
+                    } else {
+                        dragOffsetY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                    }
+                }
+            },
+            onDragCancel = {
+                currentDragY = 0f
+                coroutineScope.launch {
+                    dragOffsetY.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                }
+            },
+            onVerticalDrag = { change, dragAmount ->
+                if (currentDragY > 0f || dragAmount > 0f) {
+                    change.consume()
+                    currentDragY = (currentDragY + dragAmount).coerceAtLeast(0f)
+                    val target = currentDragY
+                    coroutineScope.launch { dragOffsetY.snapTo(target) }
+                }
+            }
+        )
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .then(if (!showQueueView) swipeCollapseModifier else Modifier)
             .pointerInput(Unit) { detectTapGestures { } }
     ) {
-        if (showLiveVideo) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        if (showQueueView) {
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0xE60B0F0D),
-                                    Color(0xEB0B0F0D),
-                                    Color(0xF50B0F0D)
-                                )
-                            )
-                        } else {
-                            Brush.verticalGradient(
-                                0.0f to Color(0xBA0A0C0A),
-                                0.30f to Color(0x180A0C0A),
-                                0.62f to Color(0x680A0C0A),
-                                1.0f to Color(0xF20A0C0A)
-                            )
-                        }
-                    )
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(LowkeyBg)
-            )
-            val backdropArt = state.unifiedArtworkUrl
-            if (!backdropArt.isNullOrBlank()) {
-                AsyncImage(
-                    model = backdropArt,
-                    contentDescription = null,
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .offset { IntOffset(0, dragOffsetY.value.roundToInt().coerceAtLeast(0)) }
+                .alpha((1f - (dragOffsetY.value / (collapseThresholdPx * 4f))).coerceIn(0.45f, 1f))
+        ) {
+            if (showLiveVideo) {
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(0.24f),
-                    contentScale = ContentScale.Crop
+                        .background(
+                            if (showQueueView) {
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(0xE60B0F0D),
+                                        Color(0xEB0B0F0D),
+                                        Color(0xF50B0F0D)
+                                    )
+                                )
+                            } else {
+                                Brush.verticalGradient(
+                                    0.0f to Color(0xBA0A0C0A),
+                                    0.30f to Color(0x180A0C0A),
+                                    0.62f to Color(0x680A0C0A),
+                                    1.0f to Color(0xF20A0C0A)
+                                )
+                            }
+                        )
                 )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                LowkeyBg.copy(alpha = 0.72f),
-                                LowkeyBg.copy(alpha = 0.90f),
-                                LowkeyBg
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(LowkeyBg)
+                )
+                val backdropArt = state.unifiedArtworkUrl
+                if (!backdropArt.isNullOrBlank()) {
+                    AsyncImage(
+                        model = backdropArt,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(0.24f),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    LowkeyBg.copy(alpha = 0.72f),
+                                    LowkeyBg.copy(alpha = 0.90f),
+                                    LowkeyBg
+                                )
                             )
                         )
-                    )
-            )
-        }
+                )
+            }
 
-        Column(
+            Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
@@ -1373,7 +1599,9 @@ fun WebExpandedPlayerOverlay(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (showQueueView) swipeCollapseModifier else Modifier),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1473,27 +1701,21 @@ fun WebExpandedPlayerOverlay(
                 ) {
                     Column {
                         Text(
-                            text = if (isYouTube) "UP NEXT · YOUTUBE QUEUE" else "UP NEXT · ACTIVE QUEUE",
+                            text = "UP NEXT · PLAY QUEUE",
                             color = overlayMuted,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.2.sp
                         )
                         Text(
-                            text = if (isYouTube) "YouTube Mix" else state.activePlaylistName.ifBlank { "Now Playing" },
+                            text = state.activePlaylistName.ifBlank { "Now Playing" },
                             color = overlayInk,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    if (isYouTube) {
-                        TextButton(onClick = { viewModel.closeYouTubeForeground() }) {
-                            Text("Stop video", color = LowkeyLime)
-                        }
-                    } else {
-                        TextButton(onClick = { viewModel.clearQueue() }) {
-                            Text("Clear", color = LowkeyLime)
-                        }
+                    TextButton(onClick = { viewModel.clearQueue() }) {
+                        Text("Clear", color = LowkeyLime)
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1515,29 +1737,32 @@ fun WebExpandedPlayerOverlay(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 12.dp)
                 ) {
-                    if (isYouTube) {
-                        itemsIndexed(state.youtubeQueue, key = { _, v -> "ytq:${v.videoId}" }) { idx, item ->
-                            val isActive = idx == state.youtubeQueueIndex
-                            YouTubeQueueRowItem(
-                                video = item,
-                                isActive = isActive,
-                                onClick = {
-                                    viewModel.playYouTubeAt(idx)
-                                    showQueueView = false
-                                }
-                            )
-                        }
-                    } else {
-                        itemsIndexed(state.queue, key = { idx, t -> "q:$idx:${t.id}" }) { idx, item ->
-                            val saved = state.offlineTracks.any { it.id == item.id }
-                            WebTrackRowItem(
-                                track = item,
-                                isActive = idx == state.currentQueueIndex,
-                                isOfflineSaved = saved,
-                                onPlay = { viewModel.playQueue(state.queue, idx, state.activePlaylistName, state.activePlaylistName) },
-                                onQueue = {},
-                                onDownload = { viewModel.downloadOffline(item) }
-                            )
+                    itemsIndexed(state.queue, key = { idx, entry -> "uq:$idx:${entry.keyId}" }) { idx, entry ->
+                        val isActive = idx == state.currentQueueIndex
+                        when (entry) {
+                            is UnifiedSearchEntry.Audio -> {
+                                val item = entry.track
+                                val saved = state.offlineTracks.any { it.id == item.id }
+                                WebTrackRowItem(
+                                    track = item,
+                                    isActive = isActive,
+                                    isOfflineSaved = saved,
+                                    isDownloading = state.isDownloadingId(item.id),
+                                    onPlay = { viewModel.playUnifiedAt(idx) },
+                                    onQueue = {},
+                                    onDownload = { viewModel.downloadOffline(item) }
+                                )
+                            }
+                            is UnifiedSearchEntry.Video -> {
+                                YouTubeQueueRowItem(
+                                    video = entry.video,
+                                    isActive = isActive,
+                                    onClick = {
+                                        viewModel.playUnifiedAt(idx)
+                                        showQueueView = false
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -1602,41 +1827,32 @@ fun WebExpandedPlayerOverlay(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (isYouTube) {
-                        Surface(
-                            shape = CircleShape,
-                            color = pillBg,
-                            border = BorderStroke(1.dp, pillBorder),
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clickable { viewModel.closeYouTubeForeground() }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Stop YouTube",
-                                    tint = overlayInk,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    } else if (currentAudio != null && !currentAudio.isLive) {
+                    if (!isYouTube && currentAudio != null && !currentAudio.isLive) {
                         val saved = state.offlineTracks.any { it.id == currentAudio.id }
+                        val downloading = state.isDownloadingId(currentAudio.id)
                         Surface(
                             shape = CircleShape,
                             color = LowkeyCard,
                             border = BorderStroke(1.dp, if (saved) LowkeyLime else LowkeyLine),
                             modifier = Modifier
                                 .size(40.dp)
-                                .clickable(enabled = !saved) { viewModel.downloadOffline(currentAudio) }
+                                .clickable(enabled = !saved && !downloading) { viewModel.downloadOffline(currentAudio) }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (saved) Icons.Filled.DownloadDone else Icons.Filled.Download,
-                                    contentDescription = "Save offline",
-                                    tint = if (saved) LowkeyLime else overlayInk,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                if (downloading) {
+                                    CircularProgressIndicator(
+                                        color = LowkeyLime,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (saved) Icons.Filled.DownloadDone else Icons.Filled.Download,
+                                        contentDescription = "Save offline",
+                                        tint = if (saved) LowkeyLime else overlayInk,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1743,6 +1959,7 @@ fun WebExpandedPlayerOverlay(
                 }
             }
         }
+        }
     }
 }
 
@@ -1762,7 +1979,8 @@ private fun ExpandedSeekSlider(
     Column {
         Slider(
             value = (pos.toFloat() / dur).coerceIn(0f, 1f),
-            onValueChange = { fraction -> onSeekTo((fraction * dur).toLong()) },
+            enabled = durRaw > 0L,
+            onValueChange = { fraction -> if (durRaw > 0L) onSeekTo((fraction * dur).toLong()) },
             colors = trackColors,
             thumb = {
                 Box(
@@ -1776,7 +1994,7 @@ private fun ExpandedSeekSlider(
                 SliderDefaults.Track(
                     sliderState = sliderState,
                     colors = trackColors,
-                    enabled = true,
+                    enabled = durRaw > 0L,
                     thumbTrackGapSize = 0.dp,
                     drawStopIndicator = null,
                     modifier = Modifier.height(4.dp)
@@ -1801,14 +2019,17 @@ private fun YouTubeQueueRowItem(
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (isActive) LowkeyLime.copy(alpha = 0.16f) else Color(0x88161C19),
-        border = BorderStroke(1.dp, if (isActive) LowkeyLime else Color(0x28FFFFFF)),
+        color = if (isActive) LowkeyLime.copy(alpha = 0.12f) else LowkeySurface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isActive) LowkeyLime.copy(alpha = 0.45f) else LowkeyLine
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(10.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1816,26 +2037,47 @@ private fun YouTubeQueueRowItem(
                 model = video.thumbnailUrl,
                 contentDescription = video.title,
                 modifier = Modifier
-                    .size(56.dp, 38.dp)
-                    .clip(RoundedCornerShape(6.dp)),
+                    .size(56.dp, 40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(LowkeyCard),
                 contentScale = ContentScale.Crop
             )
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = video.title,
-                    color = if (isActive) LowkeyLime else Color(0xFFF4F5EF),
+                    color = if (isActive) LowkeyLime else LowkeyText,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "${video.channelTitle} · ${video.duration}",
-                    color = Color(0xFFC5CEC8),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "${video.channelTitle} · ${video.duration}",
+                        color = LowkeyMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = LowkeyIce.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, LowkeyIce.copy(alpha = 0.40f))
+                    ) {
+                        Text(
+                            text = if (video.isEmbedRestricted) "Shield Browser" else "YouTube",
+                            color = LowkeyIce,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
         }
     }

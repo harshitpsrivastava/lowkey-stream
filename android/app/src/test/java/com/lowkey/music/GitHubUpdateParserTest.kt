@@ -1,0 +1,110 @@
+package com.lowkey.music
+
+import com.lowkey.music.data.GitHubUpdateChecker
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GitHubUpdateParserTest {
+
+    @Test
+    fun parsesGradleVersionCodeAndName() {
+        val sample = """
+            defaultConfig {
+                applicationId = "com.lowkey.music"
+                versionCode = 7
+                versionName = "1.3.2"
+            }
+        """.trimIndent()
+        val (code, name) = GitHubUpdateChecker.parseBuildGradleVersion(sample)
+        assertEquals(7, code)
+        assertEquals("1.3.2", name)
+    }
+
+    @Test
+    fun parsesWebConfigVersion() {
+        val sample = """export const APP_VERSION = "v118";"""
+        assertEquals("v118", GitHubUpdateChecker.parseWebConfigVersion(sample))
+        assertNull(GitHubUpdateChecker.parseWebConfigVersion("const x = 1;"))
+    }
+
+    @Test
+    fun comparesSemverVersionsCorrectly() {
+        assertTrue(GitHubUpdateChecker.compareSemver("v1.2.1", "1.2.0") > 0)
+        assertTrue(GitHubUpdateChecker.compareSemver("v1.3.0-debug", "1.2.9") > 0)
+        assertEquals(0, GitHubUpdateChecker.compareSemver("v1.2.0", "1.2.0"))
+        assertTrue(GitHubUpdateChecker.compareSemver("v1.1.9", "1.2.0") < 0)
+    }
+
+    @Test
+    fun detectsReleaseAndMainUpdates() {
+        val (releaseUpdate, releaseSource) = GitHubUpdateChecker.isRemoteUpdateNewer(
+            currentVersionName = "1.2.0",
+            currentVersionCode = 4,
+            releaseTag = "v1.2.1",
+            mainVersionName = "1.2.0",
+            mainVersionCode = 4
+        )
+        assertTrue(releaseUpdate)
+        assertEquals("release", releaseSource)
+
+        val (mainUpdate, mainSource) = GitHubUpdateChecker.isRemoteUpdateNewer(
+            currentVersionName = "1.2.0",
+            currentVersionCode = 4,
+            releaseTag = "v1.2.0",
+            mainVersionName = "1.2.0",
+            mainVersionCode = 5
+        )
+        assertTrue(mainUpdate)
+        assertEquals("main", mainSource)
+
+        val (upToDate, noneSource) = GitHubUpdateChecker.isRemoteUpdateNewer(
+            currentVersionName = "1.2.0",
+            currentVersionCode = 4,
+            releaseTag = "v1.2.0",
+            mainVersionName = "1.2.0",
+            mainVersionCode = 4
+        )
+        assertFalse(upToDate)
+        assertEquals("none", noneSource)
+    }
+
+    @Test
+    fun parsesReleasesJsonPickingNonDraftAndApkAsset() {
+        val raw = """
+            [
+              {
+                "tag_name": "v9.9.9",
+                "name": "Draft Release",
+                "draft": true,
+                "assets": []
+              },
+              {
+                "tag_name": "v1.3.0",
+                "name": "Lowkey v1.3.0",
+                "draft": false,
+                "prerelease": true,
+                "published_at": "2026-12-26T12:00:00Z",
+                "html_url": "https://github.com/harshitpsrivastava/lowkey-stream/releases/tag/v1.3.0",
+                "body": "Added swipe player gestures and GitHub self-updater.",
+                "assets": [
+                  {
+                    "name": "app-debug.apk",
+                    "size": 12345678,
+                    "browser_download_url": "https://github.com/harshitpsrivastava/lowkey-stream/releases/download/v1.3.0/app-debug.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val parsed = GitHubUpdateChecker.parseReleasesJson(raw)
+        assertNotNull(parsed)
+        assertEquals("v1.3.0", parsed?.tagName)
+        assertEquals("app-debug.apk", parsed?.apkAsset?.name)
+        assertEquals(12345678L, parsed?.apkAsset?.sizeBytes)
+        assertTrue(parsed?.isPrerelease == true)
+    }
+}

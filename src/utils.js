@@ -279,3 +279,154 @@ export function hasLocalPythonBackend(loc = globalThis.location) {
   if (host.endsWith(".github.io") || host === "github.io") return false;
   return true;
 }
+
+const COMPILATION_TITLE_RE = /\b(jukebox|non[- ]?stop|mega[- ]?mix|back to back|full album|hour mix|\d+\s*(?:min|mins|minute|minutes|hr|hrs|hour|hours)|songs collection|hits collection|mashup compilation|playlist)\b/i;
+
+export function parseDurationTextSeconds(value) {
+  const parts = String(value || "").trim().split(":").map((part) => (/^\d+$/.test(part) ? Number(part) : NaN));
+  if (parts.some((n) => !Number.isFinite(n))) return -1;
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return -1;
+}
+
+/**
+ * Filters out 30-40 minute mixes, jukeboxes, full albums, and short clips so
+ * playlists stay populated with individual songs (~45s to 10 minutes).
+ */
+export function isSingleMusicTrack(item) {
+  if (!item) return false;
+  if (COMPILATION_TITLE_RE.test(String(item.title || ""))) return false;
+  const secs = Number.isFinite(item.durationSeconds)
+    ? item.durationSeconds
+    : parseDurationTextSeconds(item.duration);
+  if (secs > 0 && (secs < 45 || secs > 600)) return false;
+  return true;
+}
+
+const SEARCH_GENRE_RULES = [
+  { label: "Bollywood", seed: "hindi bollywood hit songs", re: /\b(hindi|bollywood|arijit|pritam|kesariya|tum|tera|ishq|dil|shreya|atif|jubin|armaan|sufi|tseries|kk|sonu)\b/gi },
+  { label: "Punjabi", seed: "punjabi romantic hit songs", re: /\b(punjabi|galsun|gal sun|jass|manak|diljit|sidhu|moosewala|ap dhillon|karan aujla|shubh|gurinder|bhangra)\b/gi },
+  { label: "Tollywood", seed: "telugu tollywood hit songs", re: /\b(telugu|tollywood|anirudh|sid sriram|dsp|thaman|pushpa|rrr|baahubali|tamil|kollywood)\b/gi },
+  { label: "K-Pop", seed: "kpop hit songs", re: /\b(kpop|k-pop|bts|dynamite|blackpink|jungkook|newjeans|stray kids|twice|ive|seventeen)\b/gi },
+  { label: "Pop Hits", seed: "pop hit songs", re: /\b(taylor|swift|ed sheeran|weeknd|dua lipa|ariana|billie|shawn|justin|coldplay|shape of you|blank space|pop)\b/gi },
+  { label: "Hip-Hop", seed: "hip hop rap songs", re: /\b(rap|hip hop|hiphop|drake|kendrick|eminem|travis|kanye|divine|raftaar|kr\$na|badshah)\b/gi },
+  { label: "Lo-Fi", seed: "lofi chill single tracks", re: /\b(lofi|lo-fi|chill|sukoon|reverb|slowed|study|night|ambient)\b/gi },
+  { label: "Romantic", seed: "romantic love songs", re: /\b(love|romantic|heart|pyaar|mohabbat|ballad|acoustic|sad)\b/gi }
+];
+
+function normalizeSearchTopicKey(raw) {
+  return String(raw || "")
+    .toLowerCase()
+    .replace(/\b(official|audio|video|lyrics|lyric|full|song|songs|music|hd|4k|track|tracks)\b/g, " ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function buildClientSearchRecommendationPlaylist(recentQueries, locationCfg = null, presetsCatalog = regionalPresetCatalog) {
+  const cleaned = [];
+  const seenTopics = new Set();
+  for (const raw of (Array.isArray(recentQueries) ? recentQueries : [])) {
+    const clean = String(raw || "").trim().replace(/\s+/g, " ");
+    if (clean.length < 2) continue;
+    const topic = normalizeSearchTopicKey(clean) || clean.toLowerCase();
+    if (seenTopics.has(topic)) continue;
+    seenTopics.add(topic);
+    cleaned.push(clean);
+  }
+  if (!cleaned.length) return null;
+
+  let bestRule = null;
+  let bestScore = 0;
+  for (const rule of SEARCH_GENRE_RULES) {
+    let weighted = 0;
+    cleaned.slice(0, 6).forEach((term, idx) => {
+      const recencyWeight = Math.max(1, 5 - idx);
+      const matches = term.match(rule.re);
+      weighted += (matches ? matches.length : 0) * recencyWeight;
+    });
+    if (weighted > bestScore) {
+      bestScore = weighted;
+      bestRule = rule;
+    }
+  }
+  const regionPreset = locationCfg?.location && locationCfg.location !== "global"
+    ? presetsCatalog?.[locationCfg.location]
+    : null;
+  const genreLabel = bestRule?.label || regionPreset?.defaultStyles?.[0] || "Your Vibe";
+  const genreSeed = bestRule?.seed
+    || (regionPreset ? `${regionPreset.label.toLowerCase()} ${genreLabel.toLowerCase()} single songs` : `${cleaned[0]} similar songs`);
+
+  const seeds = [];
+  const seenSeeds = new Set();
+  const addSeed = (rawSeed) => {
+    const s = String(rawSeed || "").trim().replace(/\s+/g, " ");
+    if (s.length >= 2 && !seenSeeds.has(s.toLowerCase())) {
+      seenSeeds.add(s.toLowerCase());
+      seeds.push(s);
+    }
+  };
+  for (const q of cleaned.slice(0, 2)) {
+    const single = q.replace(COMPILATION_TITLE_RE, "").replace(/\s+/g, " ").trim() || q;
+    addSeed(single);
+  }
+  addSeed(`trending ${genreSeed}`);
+  addSeed(`best ${genreLabel.toLowerCase()} romantic hit songs`);
+  if (seeds.length < 4) {
+    addSeed(`${cleaned[0]} similar artist songs`);
+  }
+
+  return {
+    id: "search-based-for-you",
+    name: `For Your Searches · ${genreLabel}`,
+    subtitle: `From: ${cleaned.slice(0, 3).join(", ")} · ${genreLabel} YouTube picks`,
+    mood: genreLabel,
+    art: "YOUR SEARCHES",
+    query: seeds[0],
+    seedQueries: seeds.slice(0, 4),
+    regionQueryOnly: true
+  };
+}
+
+export function parseRemoteWebVersion(configText) {
+  const match = String(configText || "").match(/APP_VERSION\s*=\s*"([^"]+)"/);
+  return match ? match[1].trim() : null;
+}
+
+export function compareVersionNumbers(remoteTag, currentTag) {
+  const extract = (v) => {
+    const m = String(v || "").trim().match(/\d+(?:\.\d+)*/);
+    return m ? m[0].split(".").map((n) => Number.parseInt(n, 10) || 0) : null;
+  };
+  const r = extract(remoteTag);
+  const c = extract(currentTag);
+  if (!r || !c) return 0;
+  const maxLen = Math.max(r.length, c.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const rv = r[i] ?? 0;
+    const cv = c[i] ?? 0;
+    if (rv !== cv) return rv > cv ? 1 : -1;
+  }
+  return 0;
+}
+
+export function parseGitHubLatestApkRelease(releases) {
+  const list = Array.isArray(releases) ? releases : [];
+  for (const rel of list) {
+    if (!rel || rel.draft) continue;
+    const assets = Array.isArray(rel.assets) ? rel.assets : [];
+    const apks = assets.filter((a) => typeof a?.name === "string" && a.name.toLowerCase().endsWith(".apk") && typeof a?.browser_download_url === "string");
+    const preferredApk = apks.find((a) => !a.name.toLowerCase().includes("debug")) || apks[0] || null;
+    return {
+      tagName: String(rel.tag_name || "").trim(),
+      name: String(rel.name || rel.tag_name || "").trim(),
+      htmlUrl: safeExternalUrl(rel.html_url) || "https://github.com/harshitpsrivastava/lowkey-stream/releases",
+      prerelease: Boolean(rel.prerelease),
+      apkName: preferredApk?.name || null,
+      apkUrl: preferredApk ? safeExternalUrl(preferredApk.browser_download_url) : null,
+      apkSize: Number(preferredApk?.size || 0)
+    };
+  }
+  return null;
+}

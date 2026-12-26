@@ -8,6 +8,8 @@ import com.lowkey.music.model.RegionCatalog
 import com.lowkey.music.model.SavedPlaylist
 import com.lowkey.music.model.SearchPlatformId
 import com.lowkey.music.model.TrackItem
+import com.lowkey.music.model.UnifiedPlaybackSnapshot
+import com.lowkey.music.model.UnifiedSearchEntry
 import com.lowkey.music.model.toStringList
 import org.json.JSONArray
 import org.json.JSONObject
@@ -108,6 +110,40 @@ class LowkeyPreferences(context: Context) {
                 positionMs = obj.optLong("positionMs", 0L).coerceAtLeast(0L)
             )
         }.getOrNull()
+    }
+
+    fun saveUnifiedPlaybackSnapshot(snapshot: UnifiedPlaybackSnapshot?) {
+        if (snapshot == null || snapshot.entries.isEmpty()) {
+            prefs.edit().remove("unified_playback_snapshot").remove("playback_snapshot").apply()
+            return
+        }
+        prefs.edit().putString("unified_playback_snapshot", snapshot.toJson().toString()).apply()
+    }
+
+    fun loadUnifiedPlaybackSnapshot(): UnifiedPlaybackSnapshot? {
+        val raw = prefs.getString("unified_playback_snapshot", null)
+        if (!raw.isNullOrBlank()) {
+            val parsed = runCatching { UnifiedPlaybackSnapshot.fromJson(JSONObject(raw)) }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        val legacy = loadPlaybackSnapshot() ?: return null
+        return UnifiedPlaybackSnapshot(
+            playlistId = legacy.playlistId,
+            playlistName = legacy.playlistName,
+            entries = legacy.queue.map { UnifiedSearchEntry.Audio(it) },
+            currentIndex = legacy.currentIndex,
+            positionMs = legacy.positionMs
+        )
+    }
+
+    fun updateUnifiedSnapshotPosition(positionMs: Long) {
+        val clamped = positionMs.coerceAtLeast(0L)
+        val raw = prefs.getString("unified_playback_snapshot", null) ?: return
+        runCatching {
+            val obj = JSONObject(raw)
+            obj.put("positionMs", clamped)
+            prefs.edit().putString("unified_playback_snapshot", obj.toString()).apply()
+        }
     }
 
     fun saveOfflineTracks(tracks: List<TrackItem>) {
@@ -270,4 +306,41 @@ class LowkeyPreferences(context: Context) {
         set(value) {
             prefs.edit().putString("hidden_playlist_names", JSONArray(value.toList()).toString()).apply()
         }
+
+    fun loadPlaylistCollages(): Map<String, List<String>> {
+        val raw = prefs.getString("playlist_collages", null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val urls = obj.optJSONArray(key)?.toStringList()
+                        ?.map { it.trim() }
+                        ?.filter { it.startsWith("https://") || it.startsWith("http://") }
+                        ?.distinct()
+                        ?.take(4)
+                        .orEmpty()
+                    if (key.isNotBlank() && urls.isNotEmpty()) {
+                        put(key, urls)
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun savePlaylistCollages(collages: Map<String, List<String>>) {
+        val obj = JSONObject()
+        collages.entries.toList().takeLast(40).forEach { (key, urls) ->
+            val clean = urls
+                .map { it.trim() }
+                .filter { it.startsWith("https://") || it.startsWith("http://") }
+                .distinct()
+                .take(4)
+            if (key.isNotBlank() && clean.isNotEmpty()) {
+                obj.put(key, JSONArray(clean))
+            }
+        }
+        prefs.edit().putString("playlist_collages", obj.toString()).apply()
+    }
 }

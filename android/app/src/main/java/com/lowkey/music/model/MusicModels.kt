@@ -166,7 +166,29 @@ data class YouTubeItem(
     val thumbnailUrl: String,
     val sourceUrl: String,
     val isEmbedRestricted: Boolean = false
-)
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("videoId", videoId)
+        put("title", title)
+        put("channelTitle", channelTitle)
+        put("duration", duration)
+        put("thumbnailUrl", thumbnailUrl)
+        put("sourceUrl", sourceUrl)
+        put("isEmbedRestricted", isEmbedRestricted)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): YouTubeItem = YouTubeItem(
+            videoId = obj.optString("videoId", ""),
+            title = obj.optString("title", "YouTube"),
+            channelTitle = obj.optString("channelTitle", "YouTube"),
+            duration = obj.optString("duration", "Video"),
+            thumbnailUrl = obj.optString("thumbnailUrl", ""),
+            sourceUrl = obj.optString("sourceUrl", ""),
+            isEmbedRestricted = obj.optBoolean("isEmbedRestricted", false)
+        )
+    }
+}
 
 data class RegionPreset(
     val id: String,
@@ -185,6 +207,73 @@ data class PlaybackSnapshot(
     val currentIndex: Int = -1,
     val positionMs: Long = 0L
 )
+
+data class UnifiedPlaybackSnapshot(
+    val playlistId: String = "",
+    val playlistName: String = "",
+    val entries: List<UnifiedSearchEntry> = emptyList(),
+    val currentIndex: Int = -1,
+    val positionMs: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatEnabled: Boolean = false
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("playlistId", playlistId)
+        put("playlistName", playlistName)
+        put("currentIndex", currentIndex)
+        put("positionMs", positionMs.coerceAtLeast(0L))
+        put("shuffleEnabled", shuffleEnabled)
+        put("repeatEnabled", repeatEnabled)
+        val arr = JSONArray()
+        entries.take(50).forEach { entry ->
+            when (entry) {
+                is UnifiedSearchEntry.Audio -> arr.put(
+                    JSONObject().apply {
+                        put("kind", "audio")
+                        put("track", entry.track.toJson())
+                    }
+                )
+                is UnifiedSearchEntry.Video -> arr.put(
+                    JSONObject().apply {
+                        put("kind", "video")
+                        put("video", entry.video.toJson())
+                    }
+                )
+            }
+        }
+        put("entries", arr)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): UnifiedPlaybackSnapshot? {
+            val arr = obj.optJSONArray("entries") ?: return null
+            val parsed = buildList {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    when (item.optString("kind")) {
+                        "video" -> item.optJSONObject("video")?.let { vj ->
+                            val yt = YouTubeItem.fromJson(vj)
+                            if (yt.videoId.isNotBlank()) add(UnifiedSearchEntry.Video(yt))
+                        }
+                        "audio" -> item.optJSONObject("track")?.let { tj ->
+                            add(UnifiedSearchEntry.Audio(TrackItem.fromJson(tj)))
+                        }
+                    }
+                }
+            }
+            if (parsed.isEmpty()) return null
+            return UnifiedPlaybackSnapshot(
+                playlistId = obj.optString("playlistId", ""),
+                playlistName = obj.optString("playlistName", "Saved Queue"),
+                entries = parsed,
+                currentIndex = obj.optInt("currentIndex", 0).coerceIn(0, parsed.lastIndex),
+                positionMs = obj.optLong("positionMs", 0L).coerceAtLeast(0L),
+                shuffleEnabled = obj.optBoolean("shuffleEnabled", false),
+                repeatEnabled = obj.optBoolean("repeatEnabled", false)
+            )
+        }
+    }
+}
 
 object RegionCatalog {
     val presets: List<RegionPreset> = listOf(
@@ -353,6 +442,98 @@ object RegionCatalog {
             )
         }
         return adapted.take(6)
+    }
+}
+
+object SearchTasteCatalog {
+    const val SEARCH_MIX_ID = "search-based-for-you"
+
+    private data class GenreRule(
+        val label: String,
+        val seed: String,
+        val pattern: Regex
+    )
+
+    private val genreRules = listOf(
+        GenreRule("Bollywood", "hindi bollywood hit songs", Regex("\\b(hindi|bollywood|arijit|pritam|kesariya|tum|tera|ishq|dil|shreya|atif|jubin|armaan|sufi|tseries|kk|sonu)\\b", RegexOption.IGNORE_CASE)),
+        GenreRule("Punjabi", "punjabi romantic hit songs", Regex("\\b(punjabi|galsun|gal sun|jass|manak|diljit|sidhu|moosewala|ap dhillon|karan aujla|shubh|gurinder|bhangra)\\b", RegexOption.IGNORE_CASE)),
+        GenreRule("Tollywood", "telugu tollywood hit songs", Regex("\\b(telugu|tollywood|anirudh|sid sriram|dsp|thaman|pushpa|rrr|baahubali|tamil|kollywood)\\b", RegexOption.IGNORE_CASE)),
+        GenreRule("K-Pop", "kpop hit songs", Regex("\\b(kpop|k-pop|bts|dynamite|blackpink|jungkook|newjeans|stray kids|twice|ive|seventeen)\\b", RegexOption.IGNORE_CASE)),
+        GenreRule("Pop Hits", "pop hit songs", Regex("\\b(taylor|swift|ed sheeran|weeknd|dua lipa|ariana|billie|shawn|justin|coldplay|shape of you|blank space|pop)\\b", RegexOption.IGNORE_CASE)),
+        GenreRule("Hip-Hop", "hip hop rap songs", Regex("\\b(rap|hip hop|hiphop|drake|kendrick|eminem|travis|kanye|divine|raftaar|krsna|badshah)\\b", RegexOption.IGNORE_CASE)),
+        GenreRule("Lo-Fi", "lofi chill single tracks", Regex("\\b(lofi|lo-fi|chill|sukoon|reverb|slowed|study|night|ambient)\\b", RegexOption.IGNORE_CASE)),
+        GenreRule("Romantic", "romantic love songs", Regex("\\b(love|romantic|heart|pyaar|mohabbat|ballad|acoustic|sad)\\b", RegexOption.IGNORE_CASE))
+    )
+
+    private fun normalizeSearchTopic(raw: String): String =
+        raw.lowercase()
+            .replace(Regex("\\b(official|audio|video|lyrics|full|song|songs|music|hd|4k|track|tracks)\\b"), " ")
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    fun buildSearchRecommendationMix(
+        recentSearches: List<String>,
+        region: RegionPreset
+    ): PlaylistMix? {
+        val cleaned = recentSearches
+            .map { it.trim().replace(Regex("\\s+"), " ") }
+            .filter { it.length >= 2 }
+            .distinctBy { normalizeSearchTopic(it).ifBlank { it.lowercase() } }
+        if (cleaned.isEmpty()) return null
+
+        val matchedRule = genreRules
+            .map { rule ->
+                var weightedScore = 0
+                cleaned.take(6).forEachIndexed { idx, term ->
+                    val recencyWeight = maxOf(1, 5 - idx)
+                    val hits = rule.pattern.findAll(term).count()
+                    weightedScore += hits * recencyWeight
+                }
+                rule to weightedScore
+            }
+            .filter { it.second > 0 }
+            .maxByOrNull { it.second }
+            ?.first
+
+        val genreLabel = matchedRule?.label
+            ?: region.defaultStyles.firstOrNull()
+            ?: "Your Vibe"
+        val genreSeed = matchedRule?.seed
+            ?: if (region.id != "global") "${region.label.lowercase()} ${genreLabel.lowercase()} single songs" else "${cleaned.first()} similar songs"
+
+        val seeds = mutableListOf<String>()
+        val seenSeeds = mutableSetOf<String>()
+        fun addSeed(raw: String) {
+            val cleanSeed = raw.trim().replace(Regex("\\s+"), " ")
+            if (cleanSeed.length >= 2 && seenSeeds.add(cleanSeed.lowercase())) {
+                seeds.add(cleanSeed)
+            }
+        }
+
+        cleaned.take(2).forEach { q ->
+            val singleTerm = q.replace(Regex("\\b(full album|jukebox|nonstop|non-stop|30 min|40 min|1 hour|playlist)\\b", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .ifBlank { q }
+            addSeed(singleTerm)
+        }
+        addSeed("trending $genreSeed")
+        addSeed("best ${genreLabel.lowercase()} romantic hit songs")
+        if (seeds.size < 4) {
+            addSeed("${cleaned.first()} similar artist songs")
+        }
+
+        val summaryTerms = cleaned.take(3).joinToString(", ")
+        return PlaylistMix(
+            id = SEARCH_MIX_ID,
+            name = "For Your Searches · $genreLabel",
+            subtitle = "From: $summaryTerms · $genreLabel YouTube picks",
+            query = seeds.first(),
+            badge = "YOUR SEARCHES",
+            style = genreLabel,
+            seedQueries = seeds.take(4)
+        )
     }
 }
 

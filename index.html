@@ -21,7 +21,7 @@
     <link rel="dns-prefetch" href="https://itunes.apple.com" />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
     <noscript><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-    <link rel="stylesheet" href="styles.css?v=117" />
+    <link rel="stylesheet" href="styles.css?v=119" />
   </head>
   <body>
     <div class="app-shell">
@@ -579,6 +579,24 @@
                 </div>
               </details>
 
+              <details class="settings-card settings-accordion" id="github-update-settings-section" open>
+                <summary class="settings-summary">
+                  <span class="settings-option-mark" aria-hidden="true">↻</span>
+                  <span class="settings-summary-copy"><small>GITHUB UPDATES</small><strong>App updates &amp; releases</strong></span>
+                  <span class="settings-connection" id="github-update-connection-state">Checking GitHub…</span>
+                  <span class="settings-chevron" aria-hidden="true">⌄</span>
+                </summary>
+                <div class="settings-accordion-body">
+                  <p class="settings-description">Check <strong>harshitpsrivastava/lowkey-stream</strong> directly inside Lowkey for newer web builds or Android APK releases as soon as an update lands on GitHub.</p>
+                  <div class="settings-actions">
+                    <button class="local-add-button" id="github-update-check-btn" type="button">Check GitHub now</button>
+                    <button class="local-add-button local-fallback-button" id="github-update-apply-btn" type="button" hidden>Apply latest web update ↻</button>
+                    <a class="local-add-button provider-link" id="github-update-apk-link" href="https://github.com/harshitpsrivastava/lowkey-stream/releases" target="_blank" rel="noopener noreferrer">Download Android APK ↗</a>
+                  </div>
+                  <p class="settings-status" id="github-update-status" role="status" aria-live="polite">Checking installed version against GitHub…</p>
+                </div>
+              </details>
+
               <details class="settings-card settings-accordion">
                 <summary class="settings-summary">
                   <span class="settings-option-mark" aria-hidden="true">◉</span>
@@ -838,6 +856,6 @@
       </form>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script type="module" defer src="app.js?v=117"></script>
+    <script type="module" defer src="app.js?v=119"></script>
   </body>
 </html>
