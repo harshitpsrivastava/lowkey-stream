@@ -1,20 +1,47 @@
 # Lowkey (`lowkey-stream`)
 
-Open-source music streaming PWA and native Android Jetpack Media3 player unifying open audio providers, region-scoped playlists, offline storage, and restriction-free YouTube search.
+Open-source music streaming **Web PWA** (`v119`) and **Native Android** app (`v1.3.1` / Build `6`) built with Kotlin, Jetpack Compose, and Jetpack Media3 — unifying restriction-free YouTube playback, open-source audio providers, region-scoped and search-driven single-song mixes, swipe gestures, persistent queues, offline audio caching, and direct in-app GitHub updates.
+
+> **Latest Downloads**
+> - **Android APK (in repository):** [`downloads/lowkey-v1.3.1.apk`](downloads/lowkey-v1.3.1.apk) (`v1.3.1` · Build `6`)
+> - **GitHub Releases:** [Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases)
+> - **Web App (GitHub Pages mirrors & standalone web):** Serve root with `python server.py` or host statically (Piped YouTube search fallback works automatically without Python).
+
+---
 
 ## Features
 
-- **Multi-Source Open Audio Search:** Search across Audius / Spotube streams, Internet Archive, Open Radio, Open Podcasts, MusicBrainz, Music Catalog (explicitly badged `Catalog / 30-second preview` when preview-only), Jamendo, Local library files, and restriction-free YouTube embeds.
-- **Minimalist Search Controls:** Quick toggles for **Restriction-free** playback and **30s preview** visibility alongside per-provider enable/disable switches in **Settings**.
-- **Region & Era Mixes:** Isolate Home playlists and recommendations by region (India, Global, US, UK, South Korea, Japan, Latin America), regional styles, and era (90s, 2000s, Latest Modern), paired with mood-based 2×2 artwork collages.
-- **Offline & Queue Playback:** Persistent queue ordering, offline audio caching in browser IndexedDB (`lowkey-local-library`), multi-theme dark/light palettes, and hold-to-delete playlists with Undo.
-- **Profile & Time-Aware Greeting:** Persistent profile username across restarts/SW kills with strict local-clock greeting schedules:
+### 1. Unified Player, Gestures & Background Playback
+- **Single Unified Player (Android & Web):** Streams both YouTube (`YouTube`) and open-audio tracks (`Spotube`, `Audius`, `Archive`, `Open Radio`, `Open Podcasts`, `MusicBrainz`, `Catalog`, `Jamendo`, `Local`) inside one shared mini-player bar and expanded full player.
+- **Swipe Motion Gestures:** Swipe **up** on the collapsed mini player to expand the full player; swipe **down** on the expanded player to collapse it back to the mini player.
+- **Background Playback & Notification Controls (Android):** Powered by `PlaybackService` (`Media3 MediaSessionService`), keeping audio and YouTube playback alive across **Home**, **Back**, and lock/notification shade with lockscreen/notification media controls and play/pause/next/previous sync.
+- **Video / Thumbnail Saver Toggle:** Switch between live 1:1 YouTube video background and crisp album-thumbnail mode inside the expanded player without interrupting playback.
+- **Unrefreshed Queue & State Persistence:** Closing or force-stopping the app preserves the active track, saved playback timestamp, shuffle/repeat toggles, and the exact multi-song queue without refreshing or resetting on reopen.
+
+### 2. Restriction-Free Playlists & Personalized Mixes
+- **For Your Searches Mix (`For Your Searches · <Genre>`):** Builds a dedicated single-song playlist (`~45s–10m`, filtering out 30–40 min compilations/jukeboxes) from your recent search queries and genre matches, rendered with a 2×2 track artwork collage.
+- **Strict Restriction-Free Auto-Playlists:** Automatically generated Home, Regional, Search-based, and custom playlists always filter for embeddable YouTube tracks (`embeddableOnly = true` using `youtube-nocookie.com` verification) so every playlist track plays cleanly inside the Lowkey player even if **Restriction-free** is toggled off in Search. Any runtime-blocked item inside a queue is automatically cached as restricted and skipped cleanly to the next playable song.
+- **Region & Era Isolation:** Customize Home, Discover, and Library mixes strictly to your selected location (`India`, `Global`, `US`, `UK`, `South Korea`, `Japan`, `Latin America`), regional industries, and era (`90s`, `2000s Nostalgia`, `Latest Modern`).
+
+### 3. Lowkey Shield & Multi-Source Search
+- **Lowkey Shield (Brave + uBlock Engine on Android):** 4-layer protection blocking ad/tracker domains, stripping YouTube `adPlacements`/`playerAds` JSON, auto-skipping ad overlays, hiding cosmetic ad containers, and isolating cookies via `youtube-nocookie.com`.
+- **Lowkey Shield Browser (Opt-In for Restricted Search Videos):** If you toggle **Restriction-free** off in Search and tap an owner-restricted track (`Shield Browser` badge), Lowkey opens it inside an in-app Shield-protected YouTube browser overlay with background notification controls.
+- **Minimalist Search & Provider Toggles:** Clean platform dropdown (`All`, `YouTube`, `Spotube`, `Audius`, `Archive`, `Open Radio`, `Podcasts`, `MusicBrainz`, `Catalog`, `Local`), **Restriction-free** & **30s preview** toggles (explicitly labeled `Catalog / 30-second preview`), and per-platform enable/disable switches in **Settings**.
+
+### 4. Profile, Themes & Offline Local Library
+- **Profile & Strict Clock Greeting:** Persistent display name with automatic phone-clock greeting updates:
   - `4:00 AM – 11:59 AM`: **Good Morning**
   - `12:00 PM – 3:59 PM`: **Good Afternoon**
   - `4:00 PM – 9:59 PM`: **Good Evening**
   - `10:00 PM – 3:59 AM`: **Night Vibes**
-- **Native Android App (`android/`):** Kotlin + Jetpack Compose UI backed by Jetpack Media3 (`PlaybackService` notification controls, Picture-in-Picture YouTube mode, `SharedPreferences` persistence, standalone on-phone YouTube & open-provider search, and system time-tick greeting updates), plus an optional **PC Server (`server.py`)** toggle in Settings that never overwrites local phone preferences.
-- **Dedicated PC Server & `.exe` Packager (`pc-server/`):** Isolated launcher (`pc-server/run_pc_server.py`) with its own PC SQLite database and optional `--lan` mode, keeping PC server state completely separate from Android standalone storage.
+- **6 Synchronized Color Themes:** `Forest Lime`, `Midnight Indigo`, `Warm Ember`, plus light palettes synced across Android and Web.
+- **Offline Caching & Local Folders:** Save eligible open-audio tracks offline with progress indicators, pick local device audio folders, or add direct HTTPS artist streams.
+
+### 5. In-App GitHub Updater (`Settings → App Updates (GitHub)`)
+- **Android:** Automatically checks `harshitpsrivastava/lowkey-stream` Releases and `main` branch versions on startup (and on demand via **Check GitHub Now**), downloads release `.apk` assets in-app with a live progress bar, handles Android's *Install unknown apps* permission seamlessly via `MainActivity.onResume()`, and launches the package installer via `FileProvider`.
+- **Web (`v119`):** Checks GitHub `main` (`src/config.js`) and GitHub Releases directly from **Settings → App updates & releases**, providing a one-click shell cache refresh and direct APK download link.
+
+---
 
 ## Quick Start (Web / PWA + Python Server)
 
@@ -26,33 +53,42 @@ python server.py
 
 Then open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser.
 
-## Verification & Tests
+---
+
+## Dedicated PC Server & `.exe` Packager (`pc-server/`)
+
+See [`pc-server/README.md`](pc-server/README.md) for running an isolated desktop backend (`python pc-server/run_pc_server.py`), optional `--lan` sync for Android **Settings → PC Server (`server.py` · Optional)**, and building a standalone Windows `Lowkey.exe` via PyInstaller (`python pc-server/build_exe.py`).
+
+---
+
+## Native Android (`android/`)
+
+- **APK Download:** [`downloads/lowkey-v1.3.1.apk`](downloads/lowkey-v1.3.1.apk) (`v1.3.1` / Build `6`) or the [GitHub Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases).
+- **Consistent Signing Key (`v1.3.1+`):** Both local builds and GitHub Actions CI use [`android/app/lowkey-debug.keystore`](android/app/lowkey-debug.keystore) so future updates via GitHub Releases upgrade cleanly in place without `package conflicts with an existing package` errors. *(If upgrading from a pre-`v1.3.1` build signed with an older ephemeral/machine keystore, uninstall that older build once before installing `v1.3.1`.)*
+
+Requires JDK 17+ and Android SDK Platform 35. Open `android/` in Android Studio or build/test from the CLI:
+
+```powershell
+cd android
+.\gradlew.bat testDebugUnitTest assembleDebug
+```
+
+---
+
+## Verification & CI Tests
 
 ```bash
 # Check synchronized web cache-busting versions
 python bump_version.py --check
 
-# Run backend API & SQLite persistence unit tests
+# Run Python backend API & SQLite unit tests
 python -m unittest discover -s tests -v
 
-# Run modular ES helper tests (Node 20+)
+# Run modular Web/ES helper unit tests (Node 20+)
 node --test tests/test_web_modules.mjs
+
+# Run Android JVM unit tests & build APK
+cd android && ./gradlew testDebugUnitTest assembleDebug
 ```
 
-## Native Android (`android/`)
-
-- **Direct APK in Repo:** [downloads/lowkey-v1.3.1.apk](downloads/lowkey-v1.3.1.apk) (`v1.3.1` / Build `6`)
-- **GitHub Releases APK:** [Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases) (also fetched directly inside **Settings → App Updates (GitHub)**)
-
-All APKs from `v1.3.1` onward are signed consistently with `android/app/lowkey-debug.keystore` across both local builds and GitHub Actions CI so future updates upgrade cleanly without package signature conflicts. If an older pre-`v1.3.1` build is already installed with a different debug key, uninstall that old build once before installing `v1.3.1`.
-
-Requires JDK 17 and Android SDK Platform 35. Open the `android/` directory in Android Studio to sync Gradle dependencies and build/run on an Android device or emulator.
-
-To build the debug APK from the repository root:
-
-```powershell
-cd android
-.\gradlew.bat assembleDebug
-```
-
-GitHub Actions runs the web checks above and builds the Android APK on pushes and pull requests targeting `main`. Pushing a version tag (for example, `v1.3.0`) also attaches `app-debug.apk` to the [Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases).
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all Web, Python, and Android checks on every push/PR to `main` and publishes signed APK releases when a `v*` tag is pushed.
