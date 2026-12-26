@@ -12,11 +12,23 @@ android {
         applicationId = "com.lowkey.music"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.3.0"
+        versionCode = 6
+        versionName = "1.3.1"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("lowkey-debug.keystore")
+            storePassword = "android"
+            keyAlias = "lowkeydebug"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
