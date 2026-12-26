@@ -41,6 +41,9 @@ node --test tests/test_web_modules.mjs
 
 ## Native Android (`android/`)
 
+- **Direct APK in Repo:** [downloads/lowkey-v1.3.0.apk](downloads/lowkey-v1.3.0.apk) (`v1.3.0` / Build `5`)
+- **GitHub Releases APK:** [Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases) (also fetched directly inside **Settings → App Updates (GitHub)**)
+
 Requires JDK 17 and Android SDK Platform 35. Open the `android/` directory in Android Studio to sync Gradle dependencies and build/run on an Android device or emulator.
 
 To build the debug APK from the repository root:
@@ -50,4 +53,4 @@ cd android
 .\gradlew.bat assembleDebug
 ```
 
-GitHub Actions runs the web checks above and builds the Android debug APK on pushes and pull requests targeting `main`. After a successful run, download `lowkey-debug-apk` from the [CI workflow runs](https://github.com/harshitpsrivastava/lowkey-stream/actions/workflows/ci.yml). Pushing a version tag matching the Android `versionName` (for example, `v1.1.1`) also publishes a GitHub prerelease with the APK on the [Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases). Debug builds are for testing, not Play Store releases.
+GitHub Actions runs the web checks above and builds the Android APK on pushes and pull requests targeting `main`. Pushing a version tag (for example, `v1.3.0`) also attaches `app-debug.apk` to the [Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases).

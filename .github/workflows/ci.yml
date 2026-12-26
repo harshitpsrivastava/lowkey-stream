@@ -78,22 +78,20 @@ jobs:
           name: lowkey-debug-apk
           path: release-assets
 
-      - name: Publish GitHub prerelease
+      - name: Publish GitHub release
         id: draft_release
         uses: softprops/action-gh-release@v2
         with:
-          name: Lowkey ${{ github.ref_name }} (Android debug)
+          name: Lowkey ${{ github.ref_name }} (Android APK)
           tag_name: ${{ github.ref_name }}
           target_commitish: main
           body: |
-            Install the attached `app-debug.apk` on an Android device for testing.
-
-            This is a debug build intended for testing, not a Play Store release.
+            Install the attached `app-debug.apk` on an Android device, or use **Settings → App Updates (GitHub)** inside Lowkey to fetch updates directly.
           draft: true
-          prerelease: true
+          prerelease: false
           files: release-assets/app-debug.apk
 
-      - name: Publish prerelease after uploading APK
+      - name: Publish release after uploading APK
         uses: actions/github-script@v7
         env:
           RELEASE_ID: ${{ steps.draft_release.outputs.id }}
@@ -109,5 +107,5 @@ jobs:
               repo: context.repo.repo,
               release_id: releaseId,
               draft: false,
-              prerelease: true,
+              prerelease: false,
             });
