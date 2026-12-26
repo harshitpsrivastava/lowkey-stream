@@ -1,4 +1,5 @@
 import {
+  APP_VERSION,
   SEARCH_PLATFORMS,
   PLAYLIST_MOOD_PRESETS,
   THEME_ORDER,
@@ -9,7 +10,7 @@ import {
   baseGlobalTracks,
   baseGlobalPlaylists,
   regionalPresetCatalog
-} from "./src/config.js?v=117";
+} from "./src/config.js?v=119";
 import {
   escapeHtml,
   formatDuration,
@@ -24,8 +25,13 @@ import {
   fetchJsonWithTimeout,
   safeStorageSet,
   resolveGreetingSlotForHour,
-  hasLocalPythonBackend
-} from "./src/utils.js?v=117";
+  hasLocalPythonBackend,
+  isSingleMusicTrack,
+  buildClientSearchRecommendationPlaylist,
+  parseRemoteWebVersion,
+  compareVersionNumbers,
+  parseGitHubLatestApkRelease
+} from "./src/utils.js?v=119";
 import {
   fetchAudiusJson,
   searchAudiusTracks,
@@ -39,7 +45,7 @@ import {
   searchPodcastTracks as searchPodcastTracksRaw,
   searchMusicBrainzTracks,
   searchYoutubeViaPublicMirrors
-} from "./src/providers.js?v=117";
+} from "./src/providers.js?v=119";
 
 function buildRegionScopedPlaylists(preset, selectedStyles, eraId) {
   const eraDisplay = eraId === "90s" ? "90s" : (eraId === "2000s" ? "2000s" : (eraId === "modern" ? "Latest" : ""));
@@ -309,18 +315,30 @@ function patchRenderedCollageArt(collageKey, covers) {
 async function fetchCollageCoversForQuery(query, signal) {
   const cleanQuery = String(query || "").trim();
   if (!cleanQuery) return [];
-  const primaryTracks = await searchCatalogTracks(cleanQuery, 18, signal).catch((err) => {
-    if (err?.name === "AbortError") throw err;
-    return [];
-  });
-  let covers = extractUniqueCollageUrls(primaryTracks, 4);
-  if (covers.length < 4 && typeof searchAudiusTracks === "function") {
-    const fallbackTracks = await searchAudiusTracks(cleanQuery, 12, signal).catch((err) => {
+  const primaryList = [];
+  if (typeof isPlatformEnabled !== "function" || isPlatformEnabled("youtube")) {
+    const ytTracks = await searchYoutubePublic(cleanQuery, 8, signal, { embeddableOnly: true }).catch((err) => {
       if (err?.name === "AbortError") throw err;
       return [];
     });
-    const combined = [...(Array.isArray(primaryTracks) ? primaryTracks : []), ...(Array.isArray(fallbackTracks) ? fallbackTracks : [])];
-    covers = extractUniqueCollageUrls(combined, 4);
+    if (Array.isArray(ytTracks)) primaryList.push(...ytTracks);
+  }
+  let covers = extractUniqueCollageUrls(primaryList, 4);
+  if (covers.length < 4 && typeof searchAudiusTracks === "function") {
+    const audiusTracks = await searchAudiusTracks(cleanQuery, 12, signal).catch((err) => {
+      if (err?.name === "AbortError") throw err;
+      return [];
+    });
+    if (Array.isArray(audiusTracks)) primaryList.push(...audiusTracks);
+    covers = extractUniqueCollageUrls(primaryList, 4);
+  }
+  if (covers.length < 4 && typeof searchCatalogTracks === "function") {
+    const catalogTracks = await searchCatalogTracks(cleanQuery, 14, signal).catch((err) => {
+      if (err?.name === "AbortError") throw err;
+      return [];
+    });
+    if (Array.isArray(catalogTracks)) primaryList.push(...catalogTracks);
+    covers = extractUniqueCollageUrls(primaryList, 4);
   }
   return covers;
 }
@@ -1093,7 +1111,7 @@ function refreshDownloadButtonsUi() {
 
 async function saveTrackOffline(track) {
   if (!track) return null;
-  if (track.videoId || currentSource === "youtube" && track === getCurrentActiveTrack()) {
+  if (track.videoId || track.kind === "youtube" || (currentSource === "youtube" && track === getCurrentActiveTrack())) {
     showToast("YouTube videos cannot be downloaded for offline audio playback.");
     return null;
   }
@@ -1942,6 +1960,21 @@ async function ensureYoutubePlayer(videoId, title, requestId) {
             }
           }
 
+          if (isEmbedBlocked && currentSource === "youtube" && spotubeQueue.length > 1) {
+            const nextQueueIdx = spotubeQueue.findIndex(
+              (item, idx) => idx > currentSpotubeIndex && item && (!item.videoId || !blockedYoutubeVideoIds.has(item.videoId))
+            );
+            const fallbackQueueIdx = nextQueueIdx >= 0
+              ? nextQueueIdx
+              : spotubeQueue.findIndex((item) => item && (!item.videoId || !blockedYoutubeVideoIds.has(item.videoId)));
+            if (fallbackQueueIdx >= 0 && fallbackQueueIdx !== currentSpotubeIndex && youtubeFallbackAttempts < Math.max(4, spotubeQueue.length)) {
+              youtubeFallbackAttempts += 1;
+              showToast("Skipped embed-restricted track — playing next restriction-free song…");
+              playQueueItem(spotubeQueue, fallbackQueueIdx, activeSpotubeContext);
+              return;
+            }
+          }
+
           if (isEmbedBlocked && currentSource === "youtube" && youtubeFallbackAttempts < Math.max(3, lastSearchYoutubeTracks.length)) {
             const nextYoutube = lastSearchYoutubeTracks.find(
               (item) => item.videoId && !blockedYoutubeVideoIds.has(item.videoId)
@@ -2098,6 +2131,7 @@ function startYoutubePlayback(ytTrack, { openFull = false, keepRetryCount = fals
   updatePlayButton(false);
   renderExpandedQueue();
   syncExpandedPlayerActions();
+  saveWebPlaybackSnapshot();
   ensureYoutubePlayer(videoId, title, requestId).catch((error) => {
     console.error("Lowkey could not initialize the YouTube player:", error);
     showToast(error.message || "YouTube’s embedded player could not be started.");
@@ -2215,16 +2249,33 @@ function resolvePlayableUrl(track) {
 
 function saveWebPlaybackSnapshot() {
   try {
-    if (currentSource !== "spotube" || !spotubeQueue.length || currentSpotubeIndex < 0) return;
-    const snapshot = {
-      playlistKey: activeHomePlaylistKey || "",
-      playlistTitle: homePlaylistTitle?.textContent || "",
-      index: currentSpotubeIndex,
-      positionSeconds: Number.isFinite(localAudio.currentTime) ? localAudio.currentTime : 0,
-      queue: spotubeQueue
-        .filter((track) => Boolean(safeExternalUrl(track?.streamUrl, true)))
-        .slice(0, 40)
-        .map((track) => ({
+    if (!spotubeQueue.length || currentSpotubeIndex < 0) return;
+    if (currentSource !== "spotube" && currentSource !== "youtube") return;
+    const sanitized = spotubeQueue
+      .filter((track) => {
+        if (!track) return false;
+        if (track.kind === "youtube" || track.videoId) return /^[A-Za-z0-9_-]{11}$/.test(track.videoId || "");
+        return Boolean(safeExternalUrl(track.streamUrl, true));
+      })
+      .slice(0, 40)
+      .map((track) => {
+        if (track.kind === "youtube" || track.videoId) {
+          return {
+            id: track.id || track.videoId,
+            videoId: track.videoId,
+            kind: "youtube",
+            title: track.title || "YouTube video",
+            artist: track.artist || track.channel || "YouTube",
+            channel: track.channel || track.artist || "YouTube",
+            album: track.album || "YouTube Music",
+            duration: track.duration || "Video",
+            artworkUrl: track.artworkUrl || `https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg`,
+            provider: "YouTube",
+            providerId: "youtube",
+            sourceUrl: track.sourceUrl || `https://www.youtube.com/watch?v=${track.videoId}`
+          };
+        }
+        return {
           id: track.id || "",
           title: track.title || "Untitled",
           artist: track.artist || "Artist",
@@ -2234,11 +2285,18 @@ function saveWebPlaybackSnapshot() {
           artworkUrl: track.artworkUrl || "",
           provider: track.provider || "Spotube",
           sourceUrl: track.sourceUrl || ""
-        }))
+        };
+      });
+    if (!sanitized.length) return;
+    const snapshot = {
+      source: currentSource,
+      playlistKey: activeHomePlaylistKey || "",
+      playlistTitle: homePlaylistTitle?.textContent || "",
+      index: Math.min(currentSpotubeIndex, sanitized.length - 1),
+      positionSeconds: currentSource === "spotube" && Number.isFinite(localAudio.currentTime) ? localAudio.currentTime : 0,
+      queue: sanitized
     };
-    if (snapshot.queue.length) {
-      safeStorageSet("lowkey-playback-snapshot", JSON.stringify(snapshot), ["lowkey-playlist-collages-v1"]);
-    }
+    safeStorageSet("lowkey-playback-snapshot", JSON.stringify(snapshot), ["lowkey-playlist-collages-v1"]);
   } catch {}
 }
 
@@ -2250,9 +2308,7 @@ function restoreWebPlaybackSnapshot() {
     if (!Array.isArray(snap?.queue) || !snap.queue.length) return false;
     const idx = Math.min(Math.max(0, Number(snap.index) || 0), snap.queue.length - 1);
     const track = snap.queue[idx];
-    const url = safeExternalUrl(track?.streamUrl, true);
-    if (!url) return false;
-    currentSource = "spotube";
+    if (!track) return false;
     spotubeQueue = snap.queue;
     currentSpotubeIndex = idx;
     activeHomePlaylistKey = snap.playlistKey || snap.playlistTitle || null;
@@ -2260,6 +2316,26 @@ function restoreWebPlaybackSnapshot() {
       homePlaylistTitle.textContent = snap.playlistTitle;
     }
     homePanelTracks = snap.queue;
+
+    if (snap.source === "youtube" || track.kind === "youtube" || track.videoId) {
+      currentSource = "youtube";
+      activeYoutubeItem = track;
+      const art = safeExternalUrl(track.artworkUrl) || (track.videoId ? `https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg` : null);
+      if (youtubeShellPosterImg && art) {
+        youtubeShellPosterImg.src = art;
+      }
+      updatePlayerText(track.title || "YouTube", track.channel || track.artist || "YouTube");
+      updatePlayerCover("#000", art);
+      updatePlayerTime("0:00", track.duration || "Video");
+      renderExpandedQueue();
+      syncExpandedPlayerActions();
+      updateActiveHomePlaylistCards();
+      return true;
+    }
+
+    const url = safeExternalUrl(track?.streamUrl, true);
+    if (!url) return false;
+    currentSource = "spotube";
     localAudio.src = url;
     const resumeTime = Math.max(0, Number(snap.positionSeconds) || 0);
     if (resumeTime > 0) {
@@ -3115,12 +3191,30 @@ function updateActiveHomePlaylistCards() {
   });
 }
 
+function buildMusicPlaylistQuery(rawQuery, fallbackName = "") {
+  const base = String(rawQuery || fallbackName || "")
+    .replace(/\b(jukebox|non[- ]?stop|30 min|40 min|1 hour|playlist)\b/gi, "")
+    .trim()
+    .replace(/\s+/g, " ") || String(fallbackName || "").trim();
+  if (!base) return "";
+  if (/\b(song|songs|music|hits|track|tracks|audio|official)\b/i.test(base)) {
+    return base;
+  }
+  return `${base} official audio song`;
+}
+
 async function openAndStreamHomePlaylist(playlistMeta, { autoPlay = true, navigateHome = false } = {}) {
   if (!playlistMeta) return;
   const isRecommendedMix = Array.isArray(playlistMeta.seedQueries) && playlistMeta.seedQueries.length > 0;
-  const cacheKey = isRecommendedMix
+  const youtubeEnabled = typeof isPlatformEnabled === "function" ? isPlatformEnabled("youtube") : true;
+  const enabledSig = typeof getEnabledSearchPlatforms === "function"
+    ? getEnabledSearchPlatforms().map((p) => p.id).join(",")
+    : "all";
+  const filterSig = `${youtubeEnabled ? 1 : 0}:${youtubeEmbeddableOnly ? 1 : 0}:${showPreviewResults ? 1 : 0}:${enabledSig}`;
+  const baseKey = isRecommendedMix
     ? `recommended:${playlistMeta.id}`
     : (playlistMeta.id ? `audius:${playlistMeta.id}` : `mood:${playlistMeta.name}`);
+  const cacheKey = `${baseKey}|${filterSig}`;
   activeHomePlaylistKey = playlistMeta.id || playlistMeta.name;
   updateActiveHomePlaylistCards();
 
@@ -3131,7 +3225,7 @@ async function openAndStreamHomePlaylist(playlistMeta, { autoPlay = true, naviga
   homePlaylistPanel.hidden = false;
   homePlaylistEyebrow.textContent = isRecommendedMix
     ? `JUST FOR YOU · ${String(playlistMeta.mood || "TAILORED").toUpperCase()}`
-    : (playlistMeta.id ? "SPOTUBE OPEN PLAYLIST" : "HOME PLAYLIST · SPOTUBE");
+    : (youtubeEnabled ? "HOME PLAYLIST · YOUTUBE SONGS" : "HOME PLAYLIST · OPEN AUDIO");
   homePlaylistTitle.textContent = playlistMeta.name;
   homePlaylistStatus.dataset.error = "false";
 
@@ -3141,7 +3235,7 @@ async function openAndStreamHomePlaylist(playlistMeta, { autoPlay = true, naviga
     updatePlaylistCollageFromTracks(playlistMeta, homePanelTracks);
     renderSpotubeTrackRows(homePlaylistTracks, homePanelTracks, "home");
     if (autoPlay && homePanelTracks.length) {
-      playSpotubeTrack(homePanelTracks, 0, { type: "home-playlist", key: cacheKey });
+      playQueueItem(homePanelTracks, 0, { type: "home-playlist", key: cacheKey });
     }
     return;
   }
@@ -3154,61 +3248,136 @@ async function openAndStreamHomePlaylist(playlistMeta, { autoPlay = true, naviga
 
   homePanelTracks = [];
   homePlaylistTracks.replaceChildren();
-  homePlaylistStatus.textContent = `Loading “${playlistMeta.name}” streams via Spotube…`;
+  homePlaylistStatus.textContent = youtubeEnabled
+    ? `Loading “${playlistMeta.name}” YouTube songs based on Settings filters…`
+    : `Loading “${playlistMeta.name}” streams via open providers…`;
 
   try {
     let loaded = [];
-    if (isRecommendedMix) {
-      const seeds = playlistMeta.seedQueries.slice(0, 3);
-      const batch = await Promise.allSettled(
-        seeds.map((seedQuery) => querySpotubeTracks(seedQuery, { limit: 7, signal }))
+    const excludedSet = new Set(Array.isArray(playlistMeta.excludedTrackKeys) ? playlistMeta.excludedTrackKeys : []);
+
+    if (youtubeEnabled) {
+      const seeds = isRecommendedMix
+        ? playlistMeta.seedQueries.slice(0, 4)
+        : [playlistMeta.query || playlistMeta.name];
+      const ytBatch = await Promise.allSettled(
+        seeds.map((seedQuery) =>
+          searchYoutubePublic(
+            buildMusicPlaylistQuery(seedQuery, playlistMeta.name),
+            isRecommendedMix ? 10 : 15,
+            signal,
+            { embeddableOnly: true }
+          )
+        )
       );
-      const aborted = batch.find((res) => res.status === "rejected" && res.reason?.name === "AbortError");
+      const aborted = ytBatch.find((res) => res.status === "rejected" && res.reason?.name === "AbortError");
       if (aborted) throw aborted.reason;
 
-      const excludedSet = new Set(Array.isArray(playlistMeta.excludedTrackKeys) ? playlistMeta.excludedTrackKeys : []);
-      const seenTrackKeys = new Set();
-      const merged = [];
-      const addCandidate = (track) => {
-        if (!track || !safeExternalUrl(track.streamUrl, true)) return;
-        const key = offlineTrackKey(track);
-        if (excludedSet.has(key) || seenTrackKeys.has(key)) return;
-        seenTrackKeys.add(key);
-        merged.push(track);
-      };
-      if (Array.isArray(playlistMeta.pinnedTracks)) {
-        playlistMeta.pinnedTracks.forEach(addCandidate);
-      }
-      for (const res of batch) {
-        if (res.status === "fulfilled" && Array.isArray(res.value)) {
-          res.value.forEach(addCandidate);
+      const perSeedFiltered = ytBatch.map((res) => {
+        if (res.status !== "fulfilled" || !Array.isArray(res.value)) return [];
+        const cleanItems = res.value.filter((item) =>
+          item?.videoId && item.embeddable !== false && !blockedYoutubeVideoIds.has(item.videoId)
+        );
+        const singles = cleanItems.filter((item) => isSingleMusicTrack(item));
+        return singles.length ? singles : cleanItems;
+      });
+
+      const seenYt = new Set();
+      const seenNormalizedTitles = new Set();
+      const maxLen = perSeedFiltered.reduce((m, arr) => Math.max(m, arr.length), 0);
+      for (let round = 0; round < maxLen && loaded.length < 16; round += 1) {
+        for (const list of perSeedFiltered) {
+          if (round >= list.length || loaded.length >= 16) continue;
+          const item = list[round];
+          if (!item?.videoId || seenYt.has(item.videoId)) continue;
+          const key = offlineTrackKey(item);
+          if (excludedSet.has(key)) continue;
+          const rawHead = String(item.title || "")
+            .toLowerCase()
+            .split(/\s*[|\-(\[]\s*/)[0] || "";
+          const normTitle = rawHead
+            .replace(/\b(official|audio|video|lyrics|lyric|full|song|hd|4k)\b/g, " ")
+            .replace(/[^a-z0-9\s]/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 28);
+          if (normTitle.length >= 4 && seenNormalizedTitles.has(normTitle)) continue;
+          seenYt.add(item.videoId);
+          if (normTitle.length >= 4) seenNormalizedTitles.add(normTitle);
+          loaded.push({ ...item, kind: "youtube" });
         }
       }
-      loaded = merged.slice(0, 18);
-    } else if (playlistMeta.id && !playlistMeta.regionQueryOnly) {
-      loaded = await fetchAudiusPlaylistTracks(playlistMeta.id, signal);
     }
+
+    let usedPreviewFallback = false;
     if (!loaded.length) {
-      loaded = await querySpotubeTracks(playlistMeta.query || playlistMeta.name, { limit: 14, signal });
+      if (isRecommendedMix) {
+        const seeds = playlistMeta.seedQueries.slice(0, 3);
+        const batch = await Promise.allSettled(
+          seeds.map((seedQuery) => querySpotubeTracks(seedQuery, { limit: 7, signal }))
+        );
+        const aborted = batch.find((res) => res.status === "rejected" && res.reason?.name === "AbortError");
+        if (aborted) throw aborted.reason;
+
+        const seenTrackKeys = new Set();
+        const merged = [];
+        const addCandidate = (track) => {
+          if (!track || !safeExternalUrl(track.streamUrl, true)) return;
+          const key = offlineTrackKey(track);
+          if (excludedSet.has(key) || seenTrackKeys.has(key)) return;
+          seenTrackKeys.add(key);
+          merged.push(track);
+        };
+        if (Array.isArray(playlistMeta.pinnedTracks)) {
+          playlistMeta.pinnedTracks.forEach(addCandidate);
+        }
+        for (const res of batch) {
+          if (res.status === "fulfilled" && Array.isArray(res.value)) {
+            res.value.forEach(addCandidate);
+          }
+        }
+        loaded = merged.slice(0, 18);
+      } else if (playlistMeta.id && !playlistMeta.regionQueryOnly) {
+        loaded = await fetchAudiusPlaylistTracks(playlistMeta.id, signal);
+      }
+      if (!loaded.length) {
+        loaded = await querySpotubeTracks(playlistMeta.query || playlistMeta.name, { limit: 14, signal });
+      }
+      loaded = loaded.filter((track) => Boolean(safeExternalUrl(track.streamUrl, true)));
+      const nonPreview = loaded.filter((track) => !isTrackPreviewOnly(track));
+      if (nonPreview.length) {
+        loaded = nonPreview;
+      } else if (!showPreviewResults) {
+        loaded = [];
+      } else if (loaded.length) {
+        usedPreviewFallback = true;
+      }
     }
-    loaded = loaded.filter((track) => Boolean(safeExternalUrl(track.streamUrl, true)));
+
     if (!loaded.length) {
-      homePlaylistStatus.textContent = `No streamable tracks were returned for “${playlistMeta.name}”. Try customizing your mix or searching another song.`;
+      homePlaylistStatus.textContent = youtubeEnabled && youtubeEmbeddableOnly
+        ? `No restriction-free YouTube songs were returned for “${playlistMeta.name}”. Try turning off Restriction-free in Search/Settings or pick another mix.`
+        : `No streamable tracks were returned matching your Settings filters for “${playlistMeta.name}”.`;
       homePlaylistStatus.dataset.error = "true";
       return;
     }
     playlistTrackCache.set(cacheKey, loaded);
     homePanelTracks = loaded;
     updatePlaylistCollageFromTracks(playlistMeta, loaded);
-    homePlaylistStatus.textContent = isRecommendedMix
-      ? `${loaded.length} personalized tracks · ${playlistMeta.subtitle || "Tailored to your search taste"}`
-      : `${loaded.length} streamable ${loaded.length === 1 ? "track" : "tracks"} · Streaming via Spotube open providers`;
+    const isYtPlaylist = loaded.some((item) => item?.kind === "youtube");
+    homePlaylistStatus.textContent = isYtPlaylist
+      ? `${loaded.length} restriction-free YouTube songs ready`
+      : usedPreviewFallback
+        ? `${loaded.length} 30s preview tracks loaded (enable YouTube in Settings for full songs)`
+        : (isRecommendedMix
+          ? `${loaded.length} personalized tracks · ${playlistMeta.subtitle || "Tailored to your search taste"}`
+          : `${loaded.length} open audio tracks ready`);
     if (playlistMeta === playlists[0] && featuredMeta) {
-      featuredMeta.innerHTML = `<span>${loaded.length} songs</span><i></i><span>Spotube stream</span><i></i><span>Ready to play</span>`;
+      featuredMeta.innerHTML = `<span>${loaded.length} songs</span><i></i><span>${isYtPlaylist ? "YouTube full" : "Open stream"}</span><i></i><span>Ready to play</span>`;
     }
     renderHomePanelTracks();
     if (autoPlay && playIntent === playbackIntentToken) {
-      playSpotubeTrack(loaded, 0, { type: "home-playlist", key: cacheKey });
+      playQueueItem(loaded, 0, { type: "home-playlist", key: cacheKey });
     }
   } catch (error) {
     if (error.name === "AbortError") return;
@@ -3484,9 +3653,19 @@ async function syncLocationPrefsToBackend() {
   }
 }
 
+let renderedRecommendedPlaylists = [];
+
+function getCombinedRecommendedPlaylists() {
+  const backendItems = Array.isArray(recommendedHomeState?.playlists) ? recommendedHomeState.playlists : [];
+  const searchMix = buildClientSearchRecommendationPlaylist(getRecentSearchQueries(), locationConfig);
+  const withoutDuplicate = backendItems.filter((pl) => pl?.id !== "search-based-for-you");
+  return searchMix ? [searchMix, ...withoutDuplicate] : withoutDuplicate;
+}
+
 function renderRecommendedPlaylists() {
   if (!recommendedHomePlaylistsContainer || !recommendedHomeStatus) return;
-  const items = Array.isArray(recommendedHomeState?.playlists) ? recommendedHomeState.playlists : [];
+  const items = getCombinedRecommendedPlaylists();
+  renderedRecommendedPlaylists = items;
   if (!items.length) {
     recommendedHomePlaylistsContainer.replaceChildren();
     recommendedHomeStatus.textContent = "Select a location in Settings or search songs above to generate a customizable “Just for you” mix.";
@@ -3951,14 +4130,14 @@ function renderExpandedQueue() {
   }).join("");
 }
 
-async function searchYoutubePublic(query, limit = 8, signal) {
+async function searchYoutubePublic(query, limit = 8, signal, { embeddableOnly = youtubeEmbeddableOnly } = {}) {
   lastYoutubeFilteredBlockedCount = 0;
   if (youtubeApiKey) {
     const url = new URL("https://youtube.googleapis.com/youtube/v3/search");
     url.searchParams.set("part", "snippet");
     url.searchParams.set("type", "video");
     url.searchParams.set("videoCategoryId", "10");
-    if (youtubeEmbeddableOnly) {
+    if (embeddableOnly) {
       url.searchParams.set("videoEmbeddable", "true");
       url.searchParams.set("videoSyndicated", "true");
     }
@@ -3995,12 +4174,12 @@ async function searchYoutubePublic(query, limit = 8, signal) {
 
   if (hasLocalPythonBackend()) {
     try {
-      const localUrl = `./api/youtube/search?q=${encodeURIComponent(query)}&limit=${limit}&embeddable=${youtubeEmbeddableOnly ? "1" : "0"}`;
+      const localUrl = `./api/youtube/search?q=${encodeURIComponent(query)}&limit=${limit}&embeddable=${embeddableOnly ? "1" : "0"}`;
       const payload = await fetchJsonWithTimeout(localUrl, signal, 8000);
       lastYoutubeFilteredBlockedCount = Number(payload?.filteredBlockedCount) || 0;
       const mapped = (Array.isArray(payload?.items) ? payload.items : [])
         .filter((item) => /^[A-Za-z0-9_-]{11}$/.test(item?.videoId || ""))
-        .filter((item) => !youtubeEmbeddableOnly || (item.embeddable !== false && !blockedYoutubeVideoIds.has(item.videoId)))
+        .filter((item) => !embeddableOnly || (item.embeddable !== false && !blockedYoutubeVideoIds.has(item.videoId)))
         .map((item) => {
           if (item.embeddable === false) {
             blockedYoutubeVideoIds.add(item.videoId);
@@ -4037,7 +4216,7 @@ async function searchYoutubePublic(query, limit = 8, signal) {
   }
 
   const mirrorItems = await searchYoutubeViaPublicMirrors(query, limit, signal);
-  return mirrorItems.filter((item) => !youtubeEmbeddableOnly || !blockedYoutubeVideoIds.has(item.videoId));
+  return mirrorItems.filter((item) => !embeddableOnly || !blockedYoutubeVideoIds.has(item.videoId));
 }
 
 function renderYoutubeSearchResults(items) {
@@ -4349,6 +4528,7 @@ function saveRecentSearchQuery(rawQuery) {
   const next = [clean, ...getRecentSearchQueries().filter((q) => q.toLowerCase() !== clean.toLowerCase())].slice(0, 6);
   safeStorageSet(RECENT_SEARCHES_KEY, JSON.stringify(next));
   renderSearchQuickChips();
+  renderRecommendedPlaylists();
 }
 
 function renderSearchQuickChips() {
@@ -4639,10 +4819,12 @@ function handleSpotubeListClick(event, listTracks, context) {
     if (context?.type === "search") {
       void recordBackendSearchEvent(searchInput.value.trim() || track.title, "play", track);
     }
-    const ytPool = lastSearchYoutubeTracks.length ? lastSearchYoutubeTracks : listTracks.filter((item) => item.kind === "youtube");
+    const ytPool = context?.type === "search" && lastSearchYoutubeTracks.length
+      ? lastSearchYoutubeTracks
+      : listTracks.filter((item) => item.kind === "youtube");
     const ytIdx = Math.max(0, ytPool.findIndex((item) => item.videoId === track.videoId));
     const ytQueue = ytPool.map((item) => ({ ...item, kind: "youtube" }));
-    playQueueItem(ytQueue, ytIdx, { type: "youtube-search", usesQueue: true });
+    playQueueItem(ytQueue, ytIdx, context?.type === "search" ? { type: "youtube-search", usesQueue: true } : context);
     return;
   }
   if (track.needsStreamResolve && !track.streamUrl) {
@@ -4908,13 +5090,16 @@ homePlaylistTracks.addEventListener("click", (event) => {
 
 homePlaylistPlayAllButton.addEventListener("click", () => {
   if (!homePanelTracks.length) return;
-  if (currentSource === "spotube" && activeSpotubeContext?.type === "home-playlist" && activeSpotubeContext?.key?.endsWith(String(activeHomePlaylistKey))) {
+  const activeInHome = (currentSource === "spotube" || currentSource === "youtube") &&
+    activeSpotubeContext?.type === "home-playlist" &&
+    String(activeSpotubeContext?.key || "").includes(String(activeHomePlaylistKey));
+  if (activeInHome) {
     setPlaying(!playing);
   } else {
     const startIdx = shuffleEnabled && homePanelTracks.length > 1
       ? Math.floor(Math.random() * homePanelTracks.length)
       : 0;
-    playSpotubeTrack(homePanelTracks, startIdx, { type: "home-playlist", key: activeHomePlaylistKey });
+    playQueueItem(homePanelTracks, startIdx, { type: "home-playlist", key: activeHomePlaylistKey });
   }
 });
 
@@ -4934,7 +5119,7 @@ spotubeHomePlaylistsContainer.addEventListener("click", (event) => {
 recommendedHomePlaylistsContainer?.addEventListener("click", (event) => {
   const card = event.target.closest("[data-recommended-home-index]");
   if (!card) return;
-  const playlist = recommendedHomeState.playlists?.[Number(card.dataset.recommendedHomeIndex)];
+  const playlist = renderedRecommendedPlaylists[Number(card.dataset.recommendedHomeIndex)];
   if (playlist) void openAndStreamHomePlaylist(playlist, { autoPlay: true });
 });
 
@@ -5623,6 +5808,57 @@ playerBar?.addEventListener("click", (event) => {
   }
   openExpandedPlayer();
 });
+(() => {
+  let barTouchStartX = 0;
+  let barTouchStartY = 0;
+  playerBar?.addEventListener("touchstart", (event) => {
+    const t = event.touches?.[0];
+    if (!t) return;
+    barTouchStartX = t.clientX;
+    barTouchStartY = t.clientY;
+  }, { passive: true });
+  playerBar?.addEventListener("touchend", (event) => {
+    const t = event.changedTouches?.[0];
+    if (!t) return;
+    const dx = t.clientX - barTouchStartX;
+    const dy = t.clientY - barTouchStartY;
+    if (dy < -36 && Math.abs(dy) > Math.abs(dx)) {
+      openExpandedPlayer();
+    }
+  }, { passive: true });
+
+  let expTouchStartX = 0;
+  let expTouchStartY = 0;
+  let expAllowSwipe = false;
+  expandedPlayer?.addEventListener("touchstart", (event) => {
+    const t = event.touches?.[0];
+    if (!t) return;
+    if (event.target.closest("input, button")) {
+      expAllowSwipe = false;
+      return;
+    }
+    const queueScroller = event.target.closest(".expanded-queue-list");
+    if (queueScroller && queueScroller.scrollTop > 4) {
+      expAllowSwipe = false;
+      return;
+    }
+    expAllowSwipe = true;
+    expTouchStartX = t.clientX;
+    expTouchStartY = t.clientY;
+  }, { passive: true });
+  expandedPlayer?.addEventListener("touchend", (event) => {
+    if (!expAllowSwipe) return;
+    expAllowSwipe = false;
+    const t = event.changedTouches?.[0];
+    if (!t) return;
+    const dx = t.clientX - expTouchStartX;
+    const dy = t.clientY - expTouchStartY;
+    if (dy > 64 && Math.abs(dy) > Math.abs(dx)) {
+      closeExpandedPlayer();
+    }
+  }, { passive: true });
+})();
+window.addEventListener("beforeunload", () => saveWebPlaybackSnapshot());
 window.addEventListener("resize", syncYoutubePlayerShellPosition);
 expandedPlayer.addEventListener("scroll", syncYoutubePlayerShellPosition);
 if (typeof ResizeObserver === "function") {
@@ -6457,3 +6693,109 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
       .catch((error) => console.error("Lowkey service worker registration failed:", error));
   });
 }
+
+(() => {
+  const connBadge = document.querySelector("#github-update-connection-state");
+  const statusEl = document.querySelector("#github-update-status");
+  const checkBtn = document.querySelector("#github-update-check-btn");
+  const applyBtn = document.querySelector("#github-update-apply-btn");
+  const apkLink = document.querySelector("#github-update-apk-link");
+  const GITHUB_RELEASES_API = "https://api.github.com/repos/harshitpsrivastava/lowkey-stream/releases?per_page=5";
+  const GITHUB_COMMIT_API = "https://api.github.com/repos/harshitpsrivastava/lowkey-stream/commits/main";
+  const GITHUB_RAW_CONFIG = "https://raw.githubusercontent.com/harshitpsrivastava/lowkey-stream/main/src/config.js";
+
+  const fetchTextTimeout = async (url, timeoutMs = 5000) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { cache: "no-store", signal: ctrl.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.text();
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const checkGitHubUpdates = async ({ userInitiated = false } = {}) => {
+    if (!statusEl || !checkBtn) return;
+    checkBtn.disabled = true;
+    statusEl.dataset.error = "false";
+    if (connBadge) connBadge.textContent = "Checking GitHub…";
+    if (userInitiated) statusEl.textContent = "Fetching latest version info from GitHub…";
+
+    try {
+      const [configRes, releasesRes, commitRes] = await Promise.allSettled([
+        fetchTextTimeout(`${GITHUB_RAW_CONFIG}?_t=${Date.now()}`),
+        fetchJsonWithTimeout(GITHUB_RELEASES_API, { timeoutMs: 5000 }),
+        fetchJsonWithTimeout(GITHUB_COMMIT_API, { timeoutMs: 5000 })
+      ]);
+
+      const remoteWebVersion = configRes.status === "fulfilled" ? parseRemoteWebVersion(configRes.value) : null;
+      const latestRelease = releasesRes.status === "fulfilled" ? parseGitHubLatestApkRelease(releasesRes.value) : null;
+      const latestCommitSha = commitRes.status === "fulfilled" ? String(commitRes.value?.sha || "").slice(0, 7) : "";
+      const latestCommitMsg = commitRes.status === "fulfilled"
+        ? String(commitRes.value?.commit?.message || "").split("\n")[0].trim()
+        : "";
+
+      if (!remoteWebVersion && !latestRelease && !latestCommitSha) {
+        throw new Error("Could not reach GitHub right now.");
+      }
+
+      const webHasUpdate = Boolean(remoteWebVersion && compareVersionNumbers(remoteWebVersion, APP_VERSION) > 0);
+      if (connBadge) {
+        connBadge.textContent = webHasUpdate
+          ? `Update available · ${remoteWebVersion}`
+          : `${APP_VERSION} · Up to date`;
+      }
+      if (applyBtn) {
+        applyBtn.hidden = !webHasUpdate;
+      }
+      if (apkLink && latestRelease?.apkUrl) {
+        apkLink.href = latestRelease.apkUrl;
+        apkLink.textContent = `Download ${latestRelease.apkName || "APK"} (${latestRelease.tagName}) ↗`;
+      }
+
+      const parts = [`Installed web: ${APP_VERSION}`];
+      if (remoteWebVersion) parts.push(`GitHub main: ${remoteWebVersion}`);
+      if (latestRelease?.tagName) parts.push(`Android release: ${latestRelease.tagName}`);
+      if (latestCommitSha) parts.push(`[${latestCommitSha}] ${latestCommitMsg}`);
+      statusEl.textContent = parts.join(" · ");
+
+      if (webHasUpdate && !userInitiated) {
+        showToast(`New Lowkey update (${remoteWebVersion}) found on GitHub. Open Settings to apply.`);
+      }
+    } catch (error) {
+      if (connBadge) connBadge.textContent = `${APP_VERSION} · Offline`;
+      statusEl.dataset.error = "true";
+      statusEl.textContent = `GitHub check unavailable (${error?.message || "network error"}). Installed: ${APP_VERSION}.`;
+    } finally {
+      checkBtn.disabled = false;
+    }
+  };
+
+  checkBtn?.addEventListener("click", () => {
+    void checkGitHubUpdates({ userInitiated: true });
+  });
+
+  applyBtn?.addEventListener("click", async () => {
+    if (statusEl) statusEl.textContent = "Clearing cached shell and fetching latest GitHub build…";
+    try {
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ("serviceWorker" in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        await reg?.update().catch(() => {});
+      }
+    } catch {}
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.set("updated", String(Date.now()));
+    window.location.replace(nextUrl.toString());
+  });
+
+  if (connBadge) connBadge.textContent = `${APP_VERSION} · GitHub`;
+  setTimeout(() => {
+    void checkGitHubUpdates({ userInitiated: false });
+  }, 1500);
+})();

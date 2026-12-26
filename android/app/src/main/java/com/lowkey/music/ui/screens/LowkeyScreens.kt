@@ -1,7 +1,9 @@
 package com.lowkey.music.ui.screens
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -57,7 +59,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -74,6 +78,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -113,6 +118,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -150,6 +156,12 @@ import com.lowkey.music.ui.theme.LowkeySurface
 import com.lowkey.music.ui.theme.LowkeyText
 import com.lowkey.music.ui.theme.lowkeyThemeOptions
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 fun LowkeyAppScreen(
     state: LowkeyUiState,
@@ -157,8 +169,13 @@ fun LowkeyAppScreen(
     onRequestNotificationPermission: () -> Unit,
     onPickLocalAudio: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var miniCoverRect by remember { mutableStateOf<Rect?>(null) }
+
+    BackHandler(enabled = state.unifiedIsPlaying) {
+        context.findActivity()?.moveTaskToBack(true)
+    }
 
     BackHandler(enabled = state.isPlayerExpanded) {
         viewModel.setPlayerExpanded(false)
@@ -261,11 +278,23 @@ fun LowkeyAppScreen(
             }
         }
 
-        state.activeYouTubeVideo?.let { activeVideo ->
+        val activeYouTube = state.activeYouTubeVideo
+        var activatedYouTubeVideoId by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(activeYouTube?.videoId, state.youtubeIsPlaying) {
+            if (activeYouTube != null && state.youtubeIsPlaying) {
+                activatedYouTubeVideoId = activeYouTube.videoId
+            } else if (activeYouTube == null) {
+                activatedYouTubeVideoId = null
+            }
+        }
+        if (activeYouTube != null && (state.youtubeIsPlaying || activatedYouTubeVideoId == activeYouTube.videoId)) {
+            val savedSec = (state.unifiedPositionMs / 1000L).toInt().coerceAtLeast(0)
             UnifiedYouTubeWebViewStage(
-                video = activeVideo,
+                video = activeYouTube,
                 shieldConfig = state.shieldConfig,
                 initialVolume = state.volume,
+                autoPlay = state.youtubeIsPlaying,
+                startSeconds = savedSec,
                 isVideoEnabled = state.youtubeVideoEnabled,
                 isExpanded = state.isPlayerExpanded,
                 dockedBounds = miniCoverRect,
@@ -296,6 +325,7 @@ fun LowkeyAppScreen(
                 video = restrictedVideo,
                 shieldConfig = state.shieldConfig,
                 blockedCount = state.blockedTrackerCount,
+                jsCommands = viewModel.browserJsCommands,
                 onToggleShield = { viewModel.toggleKnownTrackerBlocking() },
                 onRequestBlocked = { viewModel.recordShieldBlocked() },
                 onBrowserState = { title, playing -> viewModel.updateBrowserVideoState(title, playing) },
@@ -462,6 +492,7 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                     mix = leadMix,
                     subtitle = styleCopy,
                     eraLabel = state.selectedEra.label,
+                    collageUrls = state.collageFor(leadMix),
                     onPlayClick = { viewModel.openAndPlayMix(leadMix, autoPlay = true) }
                 )
             }
@@ -482,6 +513,7 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                     items(state.recommendedMixes, key = { "rec:${it.id}" }) { mix ->
                         WebMixCard(
                             mix = mix,
+                            collageUrls = state.collageFor(mix),
                             isDeleteReady = state.deleteReadyMixId == mix.id,
                             onClick = {
                                 if (state.deleteReadyMixId != null) viewModel.markPlaylistDeleteReady(null)
@@ -509,6 +541,7 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                 items(state.regionalMoodMixes, key = { "reg:${it.id}" }) { mix ->
                     WebMixCard(
                         mix = mix,
+                        collageUrls = state.collageFor(mix),
                         isDeleteReady = state.deleteReadyMixId == mix.id,
                         onClick = {
                             if (state.deleteReadyMixId != null) viewModel.markPlaylistDeleteReady(null)
@@ -534,6 +567,7 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                     items(state.pcServerMixes, key = { "pc:${it.id}" }) { mix ->
                         WebMixCard(
                             mix = mix,
+                            collageUrls = state.collageFor(mix),
                             isDeleteReady = state.deleteReadyMixId == mix.id,
                             onClick = {
                                 if (state.deleteReadyMixId != null) viewModel.markPlaylistDeleteReady(null)
@@ -596,23 +630,47 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                     }
                 }
             }
-            itemsIndexed(state.activePlaylistTracks, key = { idx, track -> "active:$idx:${track.id}" }) { idx, track ->
-                val saved = state.offlineTracks.any { it.id == track.id }
-                WebTrackRowItem(
-                    track = track,
-                    isActive = state.currentTrack?.id == track.id,
-                    isOfflineSaved = saved,
-                    onPlay = {
-                        viewModel.playQueue(
-                            tracks = state.activePlaylistTracks,
-                            startIndex = idx,
-                            playlistId = state.activePlaylistName,
-                            playlistName = state.activePlaylistName
+            itemsIndexed(state.activePlaylistTracks, key = { idx, entry -> "active:$idx:${entry.keyId}" }) { idx, entry ->
+                when (entry) {
+                    is UnifiedSearchEntry.Video -> {
+                        val v = entry.video
+                        val isActive = state.activeYouTubeVideo?.videoId == v.videoId ||
+                            state.activeBrowserVideo?.videoId == v.videoId
+                        UnifiedYouTubeRowItem(
+                            video = v,
+                            isActive = isActive,
+                            onPlay = {
+                                viewModel.playUnifiedQueue(
+                                    entries = state.activePlaylistTracks,
+                                    startIndex = idx,
+                                    playlistId = state.activePlaylistName,
+                                    playlistName = state.activePlaylistName
+                                )
+                            },
+                            onQueue = { viewModel.addUnifiedToQueue(entry) }
                         )
-                    },
-                    onQueue = { viewModel.addTrackToQueue(track) },
-                    onDownload = { viewModel.downloadOffline(track) }
-                )
+                    }
+                    is UnifiedSearchEntry.Audio -> {
+                        val track = entry.track
+                        val saved = state.offlineTracks.any { it.id == track.id }
+                        WebTrackRowItem(
+                            track = track,
+                            isActive = state.currentTrack?.id == track.id && state.activeYouTubeVideo == null,
+                            isOfflineSaved = saved,
+                            isDownloading = state.isDownloadingId(track.id),
+                            onPlay = {
+                                viewModel.playUnifiedQueue(
+                                    entries = state.activePlaylistTracks,
+                                    startIndex = idx,
+                                    playlistId = state.activePlaylistName,
+                                    playlistName = state.activePlaylistName
+                                )
+                            },
+                            onQueue = { viewModel.addUnifiedToQueue(entry) },
+                            onDownload = { viewModel.downloadOffline(track) }
+                        )
+                    }
+                }
             }
         }
     }
@@ -762,10 +820,7 @@ private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                     fontSize = 12.sp
                 )
             }
-            val unifiedAudioTracks = state.unifiedSearchResults
-                .filterIsInstance<UnifiedSearchEntry.Audio>()
-                .map { it.track }
-            items(state.unifiedSearchResults, key = { it.keyId }) { entry ->
+            itemsIndexed(state.unifiedSearchResults, key = { _, entry -> entry.keyId }) { idx, entry ->
                 when (entry) {
                     is UnifiedSearchEntry.Audio -> {
                         val track = entry.track
@@ -774,16 +829,16 @@ private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                             track = track,
                             isActive = state.currentTrack?.id == track.id,
                             isOfflineSaved = saved,
+                            isDownloading = state.isDownloadingId(track.id),
                             onPlay = {
-                                val startIdx = unifiedAudioTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                                viewModel.playQueue(
-                                    tracks = unifiedAudioTracks,
-                                    startIndex = startIdx,
+                                viewModel.playUnifiedQueue(
+                                    entries = state.unifiedSearchResults,
+                                    startIndex = idx,
                                     playlistId = "search-${state.searchQuery}",
                                     playlistName = "Search: ${state.searchQuery}"
                                 )
                             },
-                            onQueue = { viewModel.addTrackToQueue(track) },
+                            onQueue = { viewModel.addUnifiedToQueue(entry) },
                             onDownload = { viewModel.downloadOffline(track) }
                         )
                     }
@@ -792,7 +847,19 @@ private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                         UnifiedYouTubeRowItem(
                             video = video,
                             isActive = state.activeYouTubeVideo?.videoId == video.videoId,
-                            onPlay = { viewModel.openYouTubeForeground(video) }
+                            onPlay = {
+                                if (video.isEmbedRestricted) {
+                                    viewModel.openRestrictedVideoInBrowser(video)
+                                } else {
+                                    viewModel.playUnifiedQueue(
+                                        entries = state.unifiedSearchResults,
+                                        startIndex = idx,
+                                        playlistId = "search-${state.searchQuery}",
+                                        playlistName = "Search: ${state.searchQuery}"
+                                    )
+                                }
+                            },
+                            onQueue = { viewModel.addUnifiedToQueue(entry) }
                         )
                     }
                 }
@@ -860,7 +927,11 @@ private fun DiscoverTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                             .size(58.dp)
                             .clip(RoundedCornerShape(8.dp))
                     ) {
-                        ProceduralMixArtCanvas(mix = mix, modifier = Modifier.fillMaxSize())
+                        PlaylistCollageArt(
+                            collageUrls = state.collageFor(mix),
+                            mix = mix,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(mix.badge, color = LowkeyLime, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -943,7 +1014,11 @@ private fun LibraryTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                                 .size(50.dp)
                                 .clip(RoundedCornerShape(8.dp))
                         ) {
-                            ProceduralMixArtCanvas(mix = mix, modifier = Modifier.fillMaxSize())
+                            PlaylistCollageArt(
+                                collageUrls = state.collageFor(mix),
+                                mix = mix,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(saved.name, color = LowkeyText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -968,6 +1043,7 @@ private fun LibraryTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                 items(state.regionalMoodMixes, key = { "lib:${it.id}" }) { mix ->
                     WebMixCard(
                         mix = mix,
+                        collageUrls = state.collageFor(mix),
                         isDeleteReady = state.deleteReadyMixId == mix.id,
                         onClick = {
                             if (state.deleteReadyMixId != null) viewModel.markPlaylistDeleteReady(null)
@@ -1227,11 +1303,28 @@ private fun SettingsTab(
     val profileInitial = state.displayProfileName.firstOrNull()?.uppercaseChar()?.toString() ?: "J"
 
     var shieldExpanded by remember { mutableStateOf(false) }
+    var updatesExpanded by remember { mutableStateOf(true) }
     var appearanceExpanded by remember { mutableStateOf(false) }
     var profileExpanded by remember { mutableStateOf(false) }
     var regionExpanded by remember { mutableStateOf(false) }
     var platformsExpanded by remember { mutableStateOf(false) }
     var advancedExpanded by remember { mutableStateOf(false) }
+
+    val updateInfo = state.githubUpdateInfo
+    val updateStatusLabel = when {
+        state.updateDownloadProgress != null -> {
+            val pct = ((state.updateDownloadProgress ?: 0f) * 100f).toInt().coerceIn(0, 100)
+            "Downloading update ($pct%)"
+        }
+        state.checkingForUpdate -> "Checking GitHub…"
+        updateInfo?.updateAvailable == true -> {
+            val newTag = updateInfo.latestReleaseTag ?: updateInfo.mainVersionName?.let { "v$it" }.orEmpty()
+            "New update on GitHub · $newTag"
+        }
+        state.githubUpdateError != null -> "Check failed · tap to retry"
+        updateInfo != null -> "Up to date · v${state.appVersionName}"
+        else -> "v${state.appVersionName} · Ready to check GitHub"
+    }
 
     val activeThemeLabel = lowkeyThemeOptions.firstOrNull { it.id == state.appearanceThemeId }?.label ?: "Forest Lime"
 
@@ -1246,6 +1339,190 @@ private fun SettingsTab(
                 title = "Settings",
                 subtitle = "Choose how you want to listen and manage your app preferences."
             )
+        }
+
+        item {
+            WebSettingsAccordionCard(
+                eyebrow = "GITHUB UPDATES & RELEASES",
+                title = "App Updates (GitHub)",
+                statusText = updateStatusLabel,
+                leadingBadge = {
+                    Surface(
+                        shape = CircleShape,
+                        color = LowkeySurface,
+                        border = BorderStroke(1.dp, if (updateInfo?.updateAvailable == true) LowkeyLime else LowkeyLine),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Filled.SystemUpdate,
+                                contentDescription = null,
+                                tint = if (updateInfo?.updateAvailable == true) LowkeyLime else LowkeyIce,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                },
+                expanded = updatesExpanded,
+                onToggleExpand = { updatesExpanded = !updatesExpanded }
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = LowkeySurface,
+                    border = BorderStroke(1.dp, LowkeyLine)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Installed: v${state.appVersionName} (Build ${state.appVersionCode})",
+                            color = LowkeyText,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = "Source: github.com/harshitpsrivastava/lowkey-stream",
+                            color = LowkeyMuted,
+                            fontSize = 11.sp
+                        )
+                        if (updateInfo != null) {
+                            val releaseSummary = buildString {
+                                if (!updateInfo.latestReleaseTag.isNullOrBlank()) {
+                                    append("Latest release: ${updateInfo.latestReleaseTag}")
+                                    if (updateInfo.isPrerelease) append(" (preview APK)")
+                                    updateInfo.apkAsset?.let { asset ->
+                                        val mb = asset.sizeBytes / (1024f * 1024f)
+                                        append(String.format(" · %s (%.1f MB)", asset.name, mb))
+                                    }
+                                } else {
+                                    append("No tagged GitHub release published yet")
+                                }
+                            }
+                            Text(releaseSummary, color = if (updateInfo.updateAvailable) LowkeyLime else LowkeyMuted, fontSize = 12.sp)
+
+                            val branchSummary = listOfNotNull(
+                                updateInfo.mainVersionName?.let { ver ->
+                                    val code = updateInfo.mainVersionCode?.let { " (build $it)" }.orEmpty()
+                                    "main Android: v$ver$code"
+                                },
+                                updateInfo.mainWebVersion?.let { "Web: $it" }
+                            ).joinToString(" · ")
+                            if (branchSummary.isNotBlank()) {
+                                Text(branchSummary, color = LowkeyMuted, fontSize = 11.sp)
+                            }
+                            if (!updateInfo.mainCommitSha.isNullOrBlank()) {
+                                val commitMsg = updateInfo.mainCommitMessage.orEmpty().ifBlank { "Latest commit" }
+                                Text(
+                                    text = "GitHub main [${updateInfo.mainCommitSha}]: $commitMsg",
+                                    color = LowkeyMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 2
+                                )
+                            }
+                            if (!updateInfo.latestReleaseNotes.isNullOrBlank()) {
+                                Text(
+                                    text = updateInfo.latestReleaseNotes,
+                                    color = LowkeyMuted,
+                                    fontSize = 11.sp,
+                                    maxLines = 4
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (state.updateDownloadProgress != null) {
+                    val progress = state.updateDownloadProgress ?: 0f
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LinearProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = LowkeyLime,
+                            trackColor = LowkeySurface
+                        )
+                        Text(
+                            text = "Fetching APK directly from GitHub… ${(progress * 100f).toInt().coerceIn(0, 100)}%",
+                            color = LowkeyLime,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                if (!state.githubUpdateError.isNullOrBlank()) {
+                    Text(
+                        text = state.githubUpdateError,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 11.sp
+                    )
+                }
+
+                if (state.needsInstallPermission) {
+                    Text(
+                        text = "Android requires “Install unknown apps” permission for Lowkey before applying the downloaded APK.",
+                        color = LowkeyLime,
+                        fontSize = 11.sp
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { viewModel.checkGitHubUpdates(userInitiated = true) },
+                        enabled = !state.checkingForUpdate && state.updateDownloadProgress == null,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (updateInfo?.updateAvailable == true && updateInfo.apkAsset == null) LowkeyLime else LowkeyCard,
+                            contentColor = if (updateInfo?.updateAvailable == true && updateInfo.apkAsset == null) LowkeyOnAccent else LowkeyText
+                        )
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.checkingForUpdate) "Checking…" else "Check GitHub Now", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+
+                    val apkAsset = updateInfo?.apkAsset
+                    if (apkAsset != null) {
+                        val hasCachedApk = !state.downloadedUpdateApkPath.isNullOrBlank()
+                        Button(
+                            onClick = {
+                                if (hasCachedApk && state.needsInstallPermission) {
+                                    viewModel.openUnknownSourcesSettings()
+                                } else if (hasCachedApk) {
+                                    viewModel.installPendingDownloadedApk()
+                                } else {
+                                    viewModel.downloadAndInstallGitHubUpdate()
+                                }
+                            },
+                            enabled = state.updateDownloadProgress == null,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = LowkeyLime,
+                                contentColor = LowkeyOnAccent
+                            )
+                        ) {
+                            Icon(Icons.Filled.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            val btnText = when {
+                                state.updateDownloadProgress != null -> "Downloading…"
+                                hasCachedApk && state.needsInstallPermission -> "Allow & Install APK"
+                                hasCachedApk -> "Install Downloaded APK"
+                                updateInfo.updateAvailable -> "Fetch & Install Update"
+                                else -> "Download Release APK"
+                            }
+                            Text(btnText, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+
+                    TextButton(onClick = { viewModel.openGitHubReleasesPage() }) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = LowkeyIce, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("GitHub Releases", color = LowkeyIce, fontSize = 12.sp)
+                    }
+                }
+            }
         }
 
         item {
@@ -1588,6 +1865,8 @@ private fun UnifiedYouTubeWebViewStage(
     video: YouTubeItem,
     shieldConfig: ShieldConfig,
     initialVolume: Float,
+    autoPlay: Boolean = true,
+    startSeconds: Int = 0,
     isVideoEnabled: Boolean,
     isExpanded: Boolean,
     dockedBounds: Rect?,
@@ -1612,25 +1891,32 @@ private fun UnifiedYouTubeWebViewStage(
     LaunchedEffect(webViewRef, jsCommands) {
         val wv = webViewRef ?: return@LaunchedEffect
         jsCommands.collect { script ->
-            if (script.startsWith("__LOAD_URL__:")) {
-                val targetUrl = script.removePrefix("__LOAD_URL__:")
-                if (targetUrl.isNotBlank() && targetUrl != lastLoadedUrl) {
-                    lastLoadedUrl = targetUrl
-                    wv.loadUrl(targetUrl, mapOf("Referer" to LowkeyShieldEngine.EMBED_REFERER))
-                }
-            } else {
+            if (!script.startsWith("__LOAD_URL__:")) {
                 wv.evaluateJavascript(script, null)
             }
         }
     }
 
-    LaunchedEffect(webViewRef, video.videoId, shieldConfig) {
+    LaunchedEffect(webViewRef, shieldConfig) {
         val wv = webViewRef ?: return@LaunchedEffect
         CookieManager.getInstance().setAcceptThirdPartyCookies(
             wv,
             !shieldConfig.shieldsEnabled || !shieldConfig.blockThirdPartyCookies
         )
-        val embedUrl = LowkeyShieldEngine.buildEmbedUrl(video.videoId, shieldConfig)
+        val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(shieldConfig)
+        if (shieldJs.isNotBlank()) {
+            wv.evaluateJavascript(shieldJs, null)
+        }
+    }
+
+    LaunchedEffect(webViewRef, video.videoId) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        val embedUrl = LowkeyShieldEngine.buildEmbedUrl(
+            videoId = video.videoId,
+            config = shieldConfig,
+            autoPlay = autoPlay,
+            startSeconds = startSeconds
+        )
         if (embedUrl != lastLoadedUrl) {
             lastLoadedUrl = embedUrl
             wv.loadUrl(embedUrl, mapOf("Referer" to LowkeyShieldEngine.EMBED_REFERER))
@@ -1665,7 +1951,7 @@ private fun UnifiedYouTubeWebViewStage(
             Build.MODEL.contains("sdk_gphone", ignoreCase = true)
     }
 
-    LaunchedEffect(webViewRef, isExpanded, dockedBounds) {
+    LaunchedEffect(webViewRef, isExpanded, isVideoEnabled, dockedBounds) {
         webViewRef?.requestLayout()
     }
 
@@ -1827,6 +2113,7 @@ private fun LowkeyShieldBrowserOverlay(
     video: YouTubeItem,
     shieldConfig: ShieldConfig,
     blockedCount: Int,
+    jsCommands: SharedFlow<String>,
     onToggleShield: () -> Unit,
     onRequestBlocked: () -> Unit,
     onBrowserState: (String, Boolean) -> Unit,
@@ -1859,12 +2146,27 @@ private fun LowkeyShieldBrowserOverlay(
         }
     }
 
-    LaunchedEffect(webViewRef, video.videoId, shieldConfig) {
+    LaunchedEffect(webViewRef, jsCommands) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        jsCommands.collect { script ->
+            wv.evaluateJavascript(script, null)
+        }
+    }
+
+    LaunchedEffect(webViewRef, shieldConfig) {
         val wv = webViewRef ?: return@LaunchedEffect
         CookieManager.getInstance().setAcceptThirdPartyCookies(
             wv,
             !shieldConfig.shieldsEnabled || !shieldConfig.blockThirdPartyCookies
         )
+        val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(shieldConfig)
+        if (shieldJs.isNotBlank()) {
+            wv.evaluateJavascript(shieldJs, null)
+        }
+    }
+
+    LaunchedEffect(webViewRef, video.videoId) {
+        val wv = webViewRef ?: return@LaunchedEffect
         val targetUrl = LowkeyShieldEngine.buildBrowserUrl(video.videoId)
         currentUrl = targetUrl
         wv.loadUrl(targetUrl)

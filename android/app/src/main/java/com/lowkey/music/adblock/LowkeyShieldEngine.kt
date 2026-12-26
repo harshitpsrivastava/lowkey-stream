@@ -128,6 +128,25 @@ object LowkeyShieldEngine {
         (function() {
           try {
             ${VISIBILITY_KEEP_ALIVE_JS.trimIndent()}
+            window.__lowkeyBrowserControl = function(cmd) {
+              try {
+                var v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+                if (!v) return;
+                if (cmd === 'play') {
+                  var p = v.play();
+                  if (p && p.catch) p.catch(function(){});
+                } else if (cmd === 'pause') {
+                  v.pause();
+                } else if (cmd === 'toggle') {
+                  if (v.paused || v.ended) {
+                    var pr = v.play();
+                    if (pr && pr.catch) pr.catch(function(){});
+                  } else {
+                    v.pause();
+                  }
+                }
+              } catch (e) {}
+            };
             if (!window.__lowkeyBrowserReporter) {
               window.__lowkeyBrowserReporter = true;
               setInterval(function() {
@@ -145,7 +164,12 @@ object LowkeyShieldEngine {
         })();
     """.trimIndent()
 
-    fun buildEmbedUrl(videoId: String, config: ShieldConfig): String {
+    fun buildEmbedUrl(
+        videoId: String,
+        config: ShieldConfig,
+        autoPlay: Boolean = true,
+        startSeconds: Int = 0
+    ): String {
         val host = if (config.shieldsEnabled && config.blockThirdPartyCookies) {
             "www.youtube-nocookie.com"
         } else {
@@ -153,7 +177,9 @@ object LowkeyShieldEngine {
         }
         val encodedOrigin = Uri.encode(EMBED_ORIGIN)
         val encodedReferer = Uri.encode(EMBED_REFERER)
-        return "https://$host/embed/$videoId?autoplay=1&playsinline=1&controls=0&disablekb=1&fs=0&iv_load_policy=3&rel=0&modestbranding=1&enablejsapi=1&origin=$encodedOrigin&widget_referrer=$encodedReferer"
+        val autoplayFlag = if (autoPlay) 1 else 0
+        val startParam = if (startSeconds > 0) "&start=$startSeconds" else ""
+        return "https://$host/embed/$videoId?autoplay=$autoplayFlag$startParam&playsinline=1&controls=0&disablekb=1&fs=0&iv_load_policy=3&rel=0&modestbranding=1&enablejsapi=1&origin=$encodedOrigin&widget_referrer=$encodedReferer"
     }
 
     fun shouldBlockRequest(urlString: String?, config: ShieldConfig): BlockVerdict {

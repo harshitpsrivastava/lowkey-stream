@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshGreetingFromPhoneClock()
+        viewModel.retryPendingUpdateInstallIfPermitted()
     }
 
     private fun requestNotificationPermissionIfNeeded(forcePrompt: Boolean = false) {
