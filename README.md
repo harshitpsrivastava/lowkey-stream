@@ -41,8 +41,10 @@ node --test tests/test_web_modules.mjs
 
 ## Native Android (`android/`)
 
-- **Direct APK in Repo:** [downloads/lowkey-v1.3.0.apk](downloads/lowkey-v1.3.0.apk) (`v1.3.0` / Build `5`)
+- **Direct APK in Repo:** [downloads/lowkey-v1.3.1.apk](downloads/lowkey-v1.3.1.apk) (`v1.3.1` / Build `6`)
 - **GitHub Releases APK:** [Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases) (also fetched directly inside **Settings → App Updates (GitHub)**)
+
+All APKs from `v1.3.1` onward are signed consistently with `android/app/lowkey-debug.keystore` across both local builds and GitHub Actions CI so future updates upgrade cleanly without package signature conflicts. If an older pre-`v1.3.1` build is already installed with a different debug key, uninstall that old build once before installing `v1.3.1`.
 
 Requires JDK 17 and Android SDK Platform 35. Open the `android/` directory in Android Studio to sync Gradle dependencies and build/run on an Android device or emulator.
 

@@ -1522,6 +1522,11 @@ private fun SettingsTab(
                         Text("GitHub Releases", color = LowkeyIce, fontSize = 12.sp)
                     }
                 }
+                Text(
+                    text = "v1.3.1+ APKs share a unified signing key across local & GitHub builds. If switching from an older build shows a package conflict, uninstall the old test app once.",
+                    color = LowkeyMuted,
+                    fontSize = 10.sp
+                )
             }
         }
 
