@@ -184,9 +184,11 @@ class PlaybackService : MediaSessionService() {
         val positionMs = bundle.getLong(EXTRA_YT_POSITION_MS, 0L).coerceAtLeast(0L)
         val durationMs = bundle.getLong(EXTRA_YT_DURATION_MS, 0L).coerceAtLeast(0L)
 
-        exoPlayer.pause()
+        if (!unifiedPlayer.isYouTubeMode) {
+            exoPlayer.pause()
+        }
         updateWakeLock(playing)
-        unifiedPlayer.syncYouTubeState(
+        val stateChanged = unifiedPlayer.syncYouTubeState(
             videoId = videoId,
             title = title,
             artist = artist,
@@ -195,8 +197,10 @@ class PlaybackService : MediaSessionService() {
             positionMs = positionMs,
             durationMs = durationMs
         )
-        mediaSession?.let { session ->
-            onUpdateNotification(session, playing)
+        if (stateChanged) {
+            mediaSession?.let { session ->
+                onUpdateNotification(session, playing)
+            }
         }
     }
 
@@ -435,11 +439,12 @@ class PlaybackService : MediaSessionService() {
             playing: Boolean,
             positionMs: Long,
             durationMs: Long
-        ) {
+        ): Boolean {
             val wasMode = isYouTubeMode
             val videoChanged = !wasMode || ytVideoId != videoId || ytTitle != title || ytArtworkUrl != artworkUrl
             val playChanged = !wasMode || isYouTubePlaying != playing
-            val durationChanged = ytDurationMs != durationMs
+            val durationSignificantlyChanged = durationMs > 0L &&
+                (ytDurationMs <= 0L || kotlin.math.abs(ytDurationMs - durationMs) >= 1_500L)
 
             isYouTubeMode = true
             isYouTubePlaying = playing
@@ -448,9 +453,11 @@ class PlaybackService : MediaSessionService() {
             ytArtist = artist
             ytArtworkUrl = artworkUrl
             ytPositionMs = positionMs
-            ytDurationMs = durationMs
+            if (durationSignificantlyChanged || videoChanged) {
+                ytDurationMs = durationMs
+            }
 
-            if (videoChanged || durationChanged || ytMediaItem == null) {
+            if (videoChanged || durationSignificantlyChanged || ytMediaItem == null) {
                 val safeArtUri = artworkUrl?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
                     ?: Uri.parse("https://i.ytimg.com/vi/$videoId/hqdefault.jpg")
                 val meta = MediaMetadata.Builder()
@@ -466,10 +473,11 @@ class PlaybackService : MediaSessionService() {
                     .setMediaMetadata(meta)
                     .build()
                 ytMediaItem = item
-                val durationUs = if (durationMs > 0L) Util.msToUs(durationMs) else C.TIME_UNSET
+                val effectiveDur = if (ytDurationMs > 0L) ytDurationMs else durationMs
+                val durationUs = if (effectiveDur > 0L) Util.msToUs(effectiveDur) else C.TIME_UNSET
                 ytTimeline = SinglePeriodTimeline(
                     durationUs,
-                    durationMs > 0L,
+                    effectiveDur > 0L,
                     false,
                     false,
                     null,
@@ -480,7 +488,7 @@ class PlaybackService : MediaSessionService() {
             if (!wasMode) {
                 listeners.forEach { it.onAvailableCommandsChanged(availableCommands) }
             }
-            if (videoChanged || durationChanged) {
+            if (videoChanged || durationSignificantlyChanged) {
                 listeners.forEach { l ->
                     l.onTimelineChanged(ytTimeline, Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
                     l.onMediaItemTransition(ytMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
@@ -496,6 +504,7 @@ class PlaybackService : MediaSessionService() {
                     l.onIsPlayingChanged(playing)
                 }
             }
+            return !wasMode || videoChanged || playChanged || durationSignificantlyChanged
         }
 
         fun clearYouTubeState() {

@@ -1,9 +1,9 @@
 # Lowkey (`lowkey-stream`)
 
-Open-source music streaming **Web PWA** (`v119`) and **Native Android** app (`v1.3.2` / Build `7`) built with Kotlin, Jetpack Compose, and Jetpack Media3 — unifying restriction-free YouTube playback, open-source audio providers, region-scoped and search-driven single-song mixes, swipe gestures, persistent queues, offline audio caching, and direct in-app GitHub updates.
+Open-source music streaming **Web PWA** (`v119`) and **Native Android** app (`v1.3.3` / Build `8`) built with Kotlin, Jetpack Compose, and Jetpack Media3 — unifying restriction-free YouTube playback, open-source audio providers, region-scoped and search-driven single-song mixes, swipe gestures, persistent queues, offline audio caching, and direct in-app GitHub updates.
 
 > **Latest Downloads**
-> - **Android APK (in repository):** [`downloads/lowkey-v1.3.2.apk`](downloads/lowkey-v1.3.2.apk) (`v1.3.2` · Build `7`)
+> - **Android APK (in repository):** [`downloads/lowkey-v1.3.3.apk`](downloads/lowkey-v1.3.3.apk) (`v1.3.3` · Build `8`)
 > - **GitHub Releases:** [Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases)
 > - **Web App (GitHub Pages mirrors & standalone web):** Serve root with `python server.py` or host statically (Piped YouTube search fallback works automatically without Python).
 
@@ -63,7 +63,7 @@ See [`pc-server/README.md`](pc-server/README.md) for running an isolated desktop
 
 ## Native Android (`android/`)
 
-- **APK Download:** [`downloads/lowkey-v1.3.2.apk`](downloads/lowkey-v1.3.2.apk) (`v1.3.2` / Build `7`) or the [GitHub Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases).
+- **APK Download:** [`downloads/lowkey-v1.3.3.apk`](downloads/lowkey-v1.3.3.apk) (`v1.3.3` / Build `8`) or the [GitHub Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases).
 - **Consistent Signing Key (`v1.3.1+`):** Both local builds and GitHub Actions CI use [`android/app/lowkey-debug.keystore`](android/app/lowkey-debug.keystore) so future updates via GitHub Releases upgrade cleanly in place without `package conflicts with an existing package` errors. *(If upgrading from a pre-`v1.3.1` build signed with an older ephemeral/machine keystore, uninstall that older build once before installing `v1.3.1`.)*
 
 Requires JDK 17+ and Android SDK Platform 35. Open `android/` in Android Studio or build/test from the CLI:

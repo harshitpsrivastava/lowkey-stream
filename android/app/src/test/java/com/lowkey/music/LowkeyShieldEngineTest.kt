@@ -12,11 +12,15 @@ class LowkeyShieldEngineTest {
     fun shieldScriptIncludesDocumentStartTrapsAndZeroFrameAdMask() {
         val js = LowkeyShieldEngine.buildShieldInjectionScript(ShieldConfig())
         assertTrue(js.contains("ytInitialPlayerResponse"))
+        assertTrue(js.contains("ytcfg"))
+        assertTrue(js.contains("embedded_player_response"))
+        assertTrue(js.contains("/youtubei/v1/player"))
         assertTrue(js.contains("XMLHttpRequest"))
         assertTrue(js.contains("window.fetch"))
         assertTrue(js.contains("lowkey-shield-ad-mask"))
         assertTrue(js.contains("ad-showing video.html5-main-video"))
-        assertTrue(js.contains("__lowkeyAdSuppressUntil"))
+        assertTrue(js.contains("__lowkeyAdActive"))
+        assertFalse(js.contains("Date.now() + 180"))
         assertTrue(js.contains("attributeFilter: ['class']"))
         assertTrue(js.contains("setInterval(neutraliseAds, 80)"))
     }
@@ -31,6 +35,8 @@ class LowkeyShieldEngineTest {
         assertTrue(bridgeJs.contains("isAdSuppressing"))
         assertTrue(bridgeJs.contains("effectivePlaying"))
         assertTrue(bridgeJs.contains("__lowkeyLastPlayingAt"))
+        assertTrue(bridgeJs.contains("isBufferingOrPlaying"))
+        assertTrue(bridgeJs.contains("__lowkeyWasAudioOnly"))
 
         val maskJs = LowkeyShieldEngine.buildEmbedChromeMaskScript()
         assertTrue(maskJs.contains("lowkey-chrome-hide"))

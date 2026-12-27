@@ -314,6 +314,7 @@ object LowkeyShieldEngine {
 
                 if (${injectScriptlet} && !window.__lowkeyShieldInstalled) {
                   window.__lowkeyShieldInstalled = true;
+                  var origParse = JSON.parse;
                   var prunePlayerAds = function(obj) {
                     if (!obj || typeof obj !== 'object') return obj;
                     if ('adPlacements' in obj) delete obj.adPlacements;
@@ -328,8 +329,49 @@ object LowkeyShieldEngine {
                     if (obj.playerResponse && typeof obj.playerResponse === 'object') {
                       prunePlayerAds(obj.playerResponse);
                     }
+                    if (obj.PLAYER_VARS && typeof obj.PLAYER_VARS === 'object') {
+                      prunePlayerAds(obj.PLAYER_VARS);
+                    }
+                    if (obj.args && typeof obj.args === 'object') {
+                      prunePlayerAds(obj.args);
+                    }
+                    var strKeys = ['embedded_player_response', 'EMBEDDED_PLAYER_RESPONSE', 'player_response'];
+                    for (var sk = 0; sk < strKeys.length; sk++) {
+                      var k = strKeys[sk];
+                      if (typeof obj[k] === 'string' && obj[k].indexOf('{') !== -1) {
+                        try {
+                          obj[k] = JSON.stringify(prunePlayerAds(origParse(obj[k])));
+                        } catch (e) {}
+                      }
+                    }
                     return obj;
                   };
+
+                  var hookYtCfg = function(cfg) {
+                    if (!cfg || typeof cfg !== 'object' || cfg.__lowkeyHooked) return cfg;
+                    cfg.__lowkeyHooked = true;
+                    if (typeof cfg.set === 'function') {
+                      var origSet = cfg.set;
+                      cfg.set = function() {
+                        if (arguments.length === 1 && arguments[0] && typeof arguments[0] === 'object') {
+                          prunePlayerAds(arguments[0]);
+                        }
+                        return origSet.apply(this, arguments);
+                      };
+                    }
+                    if (cfg.data_) prunePlayerAds(cfg.data_);
+                    return cfg;
+                  };
+
+                  var trappedYtCfg = window.ytcfg ? hookYtCfg(window.ytcfg) : undefined;
+                  try {
+                    Object.defineProperty(window, 'ytcfg', {
+                      configurable: true,
+                      enumerable: true,
+                      get: function() { return trappedYtCfg; },
+                      set: function(val) { trappedYtCfg = hookYtCfg(val); }
+                    });
+                  } catch (e) {}
 
                   var trappedInitialResp = window.ytInitialPlayerResponse
                     ? prunePlayerAds(window.ytInitialPlayerResponse)
@@ -347,7 +389,6 @@ object LowkeyShieldEngine {
                     }
                   }
 
-                  var origParse = JSON.parse;
                   JSON.parse = function() {
                     var parsed = origParse.apply(this, arguments);
                     return prunePlayerAds(parsed);
@@ -358,15 +399,17 @@ object LowkeyShieldEngine {
                       txt.indexOf('adPlacements') !== -1 ||
                       txt.indexOf('playerAds') !== -1 ||
                       txt.indexOf('adSlots') !== -1 ||
-                      txt.indexOf('adBreakHeartbeatParams') !== -1
+                      txt.indexOf('adBreakHeartbeatParams') !== -1 ||
+                      txt.indexOf('embedded_player_response') !== -1
                     );
                   };
 
                   if (typeof window.fetch === 'function') {
                     var origFetch = window.fetch;
                     window.fetch = function(input, init) {
+                      var reqUrl = '';
                       try {
-                        var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                        reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
                         if (reqUrl && (
                           reqUrl.indexOf('/youtubei/v1/player/ad_break') !== -1 ||
                           reqUrl.indexOf('/pagead/') !== -1 ||
@@ -380,7 +423,30 @@ object LowkeyShieldEngine {
                           }));
                         }
                       } catch (e) {}
-                      return origFetch.apply(this, arguments);
+                      var fetchPromise = origFetch.apply(this, arguments);
+                      if (reqUrl && reqUrl.indexOf('/youtubei/v1/player') !== -1) {
+                        return fetchPromise.then(function(res) {
+                          try {
+                            if (!res || !res.ok || typeof res.clone !== 'function') return res;
+                            return res.clone().text().then(function(txt) {
+                              if (!hasAdKeys(txt)) return res;
+                              try {
+                                var pruned = JSON.stringify(prunePlayerAds(origParse(txt)));
+                                return new Response(pruned, {
+                                  status: res.status,
+                                  statusText: res.statusText,
+                                  headers: res.headers
+                                });
+                              } catch (e) {
+                                return res;
+                              }
+                            }).catch(function() { return res; });
+                          } catch (e) {
+                            return res;
+                          }
+                        });
+                      }
+                      return fetchPromise;
                     };
                   }
 
@@ -474,19 +540,19 @@ object LowkeyShieldEngine {
                       var mp = document.getElementById('movie_player');
                       if (isAd) {
                         window.__lowkeyMutedByAd = true;
-                        window.__lowkeyAdSuppressUntil = Date.now() + 180;
+                        window.__lowkeyAdActive = true;
                         if (!video.muted) video.muted = true;
-                        if (video.volume > 0) video.volume = 0;
                         if (mp && typeof mp.mute === 'function') mp.mute();
                         try { video.playbackRate = 16; } catch (e) {}
                         if (isFinite(video.duration) && video.duration > 0.15 && video.currentTime < video.duration - 0.1) {
                           video.currentTime = video.duration;
                         }
                       } else {
+                        window.__lowkeyAdActive = false;
                         if (video.playbackRate !== 1) {
                           try { video.playbackRate = 1; } catch (e) {}
                         }
-                        if (window.__lowkeyMutedByAd && Date.now() >= (window.__lowkeyAdSuppressUntil || 0)) {
+                        if (window.__lowkeyMutedByAd) {
                           window.__lowkeyMutedByAd = false;
                           var tv = (typeof window.__lowkeyTargetVolume === 'number') ? window.__lowkeyTargetVolume : 0.85;
                           var wantMute = (tv <= 0.01);
@@ -601,6 +667,7 @@ object LowkeyShieldEngine {
                     var host = document.head || document.documentElement;
                     var existing = document.getElementById('lowkey-audio-only-style');
                     if (window.__lowkeyAudioOnly) {
+                      window.__lowkeyWasAudioOnly = true;
                       if (!existing && host) {
                         var as = document.createElement('style');
                         as.id = 'lowkey-audio-only-style';
@@ -613,9 +680,12 @@ object LowkeyShieldEngine {
                       }
                     } else {
                       if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
-                      var mpAuto = document.getElementById('movie_player');
-                      if (mpAuto && typeof mpAuto.setPlaybackQuality === 'function') {
-                        mpAuto.setPlaybackQuality('default');
+                      if (window.__lowkeyWasAudioOnly) {
+                        window.__lowkeyWasAudioOnly = false;
+                        var mpAuto = document.getElementById('movie_player');
+                        if (mpAuto && typeof mpAuto.setPlaybackQuality === 'function') {
+                          mpAuto.setPlaybackQuality('default');
+                        }
                       }
                     }
                   } catch (e) {}
@@ -701,7 +771,7 @@ object LowkeyShieldEngine {
                       }
                       var adPlayer = document.querySelector('.html5-video-player');
                       var isAdShowing = !!(adPlayer && (adPlayer.classList.contains('ad-showing') || adPlayer.classList.contains('ad-interrupting')));
-                      var isAdSuppressing = isAdShowing || !!window.__lowkeyMutedByAd || (Date.now() < (window.__lowkeyAdSuppressUntil || 0));
+                      var isAdSuppressing = isAdShowing || !!window.__lowkeyAdActive || !!window.__lowkeyMutedByAd;
                       if (isAdSuppressing) {
                         if (!v.muted) v.muted = true;
                         return;
@@ -718,10 +788,17 @@ object LowkeyShieldEngine {
                       if (playing) {
                         window.__lowkeyLastPlayingAt = Date.now();
                       }
-                      if (!playing && !v.ended && window.__lowkeyWantPlay && v.readyState >= 2) {
-                        if (mp && typeof mp.playVideo === 'function') mp.playVideo();
-                        var playRes = v.play();
-                        if (playRes && playRes.catch) playRes.catch(function(){});
+                      var ytPlayerState = (mp && typeof mp.getPlayerState === 'function') ? mp.getPlayerState() : -1;
+                      var isBufferingOrPlaying = (ytPlayerState === 1 || ytPlayerState === 3);
+                      var nowMs = Date.now();
+                      if (!playing && !v.ended && window.__lowkeyWantPlay && !isBufferingOrPlaying && v.readyState >= 2 && (nowMs - (window.__lowkeyLastAutoResumeAt || 0) >= 1200)) {
+                        window.__lowkeyLastAutoResumeAt = nowMs;
+                        if (mp && typeof mp.playVideo === 'function') {
+                          mp.playVideo();
+                        } else if (v.paused) {
+                          var playRes = v.play();
+                          if (playRes && playRes.catch) playRes.catch(function(){});
+                        }
                       }
                       if (!window.__lowkeyWantPlay && playing) {
                         if (mp && mp.pauseVideo) mp.pauseVideo();
