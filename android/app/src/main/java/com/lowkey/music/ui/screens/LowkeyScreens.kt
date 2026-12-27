@@ -20,6 +20,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -1851,6 +1854,35 @@ private fun ShieldLayerRow(
     }
 }
 
+private val YOUTUBE_DOCUMENT_START_ORIGINS = setOf(
+    "https://www.youtube.com",
+    "https://youtube.com",
+    "https://m.youtube.com",
+    "https://www.youtube-nocookie.com",
+    "https://youtube-nocookie.com"
+)
+
+private fun installDocumentStartShield(
+    webView: WebView,
+    shieldConfig: ShieldConfig,
+    isEmulatorDevice: Boolean,
+    previousHandler: ScriptHandler?,
+    includeEmbedChromeMask: Boolean = false
+): ScriptHandler? {
+    runCatching { previousHandler?.remove() }
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        return null
+    }
+    val chromeJs = if (includeEmbedChromeMask) LowkeyShieldEngine.buildEmbedChromeMaskScript() else ""
+    val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(isEmulatorDevice)
+    val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(shieldConfig)
+    val combined = listOf(chromeJs, codecJs, shieldJs).filter { it.isNotBlank() }.joinToString("\n")
+    if (combined.isBlank()) return null
+    return runCatching {
+        WebViewCompat.addDocumentStartJavaScript(webView, combined, YOUTUBE_DOCUMENT_START_ORIGINS)
+    }.getOrNull()
+}
+
 private class NonInteractivePlayerWebView(context: Context) : WebView(context) {
     var keepAliveInBackground: Boolean = true
     override fun onTouchEvent(event: MotionEvent?): Boolean = false
@@ -1891,7 +1923,16 @@ private fun UnifiedYouTubeWebViewStage(
     val latestOnEnded by rememberUpdatedState(onEnded)
     val latestOnEmbedRestricted by rememberUpdatedState(onEmbedRestricted)
     var webViewRef by remember { mutableStateOf<NonInteractivePlayerWebView?>(null) }
+    var docStartScriptHandler by remember { mutableStateOf<ScriptHandler?>(null) }
     var lastLoadedUrl by remember { mutableStateOf<String?>(null) }
+
+    val isEmulatorDevice = remember {
+        Build.HARDWARE.contains("ranchu", ignoreCase = true) ||
+            Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
+            Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
+            Build.FINGERPRINT.contains("emulator", ignoreCase = true) ||
+            Build.MODEL.contains("sdk_gphone", ignoreCase = true)
+    }
 
     LaunchedEffect(webViewRef, jsCommands) {
         val wv = webViewRef ?: return@LaunchedEffect
@@ -1907,6 +1948,13 @@ private fun UnifiedYouTubeWebViewStage(
         CookieManager.getInstance().setAcceptThirdPartyCookies(
             wv,
             !shieldConfig.shieldsEnabled || !shieldConfig.blockThirdPartyCookies
+        )
+        docStartScriptHandler = installDocumentStartShield(
+            webView = wv,
+            shieldConfig = shieldConfig,
+            isEmulatorDevice = isEmulatorDevice,
+            previousHandler = docStartScriptHandler,
+            includeEmbedChromeMask = true
         )
         val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(shieldConfig)
         if (shieldJs.isNotBlank()) {
@@ -1946,14 +1994,6 @@ private fun UnifiedYouTubeWebViewStage(
             .border(1.dp, LowkeyLime.copy(alpha = 0.65f))
     } else {
         modifier.size(0.dp)
-    }
-
-    val isEmulatorDevice = remember {
-        Build.HARDWARE.contains("ranchu", ignoreCase = true) ||
-            Build.HARDWARE.contains("goldfish", ignoreCase = true) ||
-            Build.FINGERPRINT.contains("generic", ignoreCase = true) ||
-            Build.FINGERPRINT.contains("emulator", ignoreCase = true) ||
-            Build.MODEL.contains("sdk_gphone", ignoreCase = true)
     }
 
     LaunchedEffect(webViewRef, isExpanded, isVideoEnabled, dockedBounds) {
@@ -2088,10 +2128,19 @@ private fun UnifiedYouTubeWebViewStage(
                             )
                         }
                     }
+                    docStartScriptHandler = installDocumentStartShield(
+                        webView = this,
+                        shieldConfig = latestConfig,
+                        isEmulatorDevice = isEmulatorDevice,
+                        previousHandler = docStartScriptHandler,
+                        includeEmbedChromeMask = true
+                    )
                     webViewRef = this
                 }
             },
             onRelease = { wv ->
+                runCatching { docStartScriptHandler?.remove() }
+                docStartScriptHandler = null
                 (wv as? NonInteractivePlayerWebView)?.keepAliveInBackground = false
                 wv.stopLoading()
                 wv.loadUrl("about:blank")
@@ -2129,6 +2178,7 @@ private fun LowkeyShieldBrowserOverlay(
     val latestOnBlocked by rememberUpdatedState(onRequestBlocked)
     val latestOnBrowserState by rememberUpdatedState(onBrowserState)
     var webViewRef by remember { mutableStateOf<RestrictedBrowserWebView?>(null) }
+    var docStartScriptHandler by remember { mutableStateOf<ScriptHandler?>(null) }
     var currentUrl by remember(video.videoId) { mutableStateOf(LowkeyShieldEngine.buildBrowserUrl(video.videoId)) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
@@ -2163,6 +2213,12 @@ private fun LowkeyShieldBrowserOverlay(
         CookieManager.getInstance().setAcceptThirdPartyCookies(
             wv,
             !shieldConfig.shieldsEnabled || !shieldConfig.blockThirdPartyCookies
+        )
+        docStartScriptHandler = installDocumentStartShield(
+            webView = wv,
+            shieldConfig = shieldConfig,
+            isEmulatorDevice = isEmulatorDevice,
+            previousHandler = docStartScriptHandler
         )
         val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(shieldConfig)
         if (shieldJs.isNotBlank()) {
@@ -2416,10 +2472,18 @@ private fun LowkeyShieldBrowserOverlay(
                                     view?.evaluateJavascript(LowkeyShieldEngine.buildBrowserBridgeScript(), null)
                                 }
                             }
+                            docStartScriptHandler = installDocumentStartShield(
+                                webView = this,
+                                shieldConfig = latestConfig,
+                                isEmulatorDevice = isEmulatorDevice,
+                                previousHandler = docStartScriptHandler
+                            )
                             webViewRef = this
                         }
                     },
                     onRelease = { wv ->
+                        runCatching { docStartScriptHandler?.remove() }
+                        docStartScriptHandler = null
                         (wv as? RestrictedBrowserWebView)?.keepAliveInBackground = false
                         wv.stopLoading()
                         wv.loadUrl("about:blank")

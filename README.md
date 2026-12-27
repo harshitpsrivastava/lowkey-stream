@@ -1,9 +1,9 @@
 # Lowkey (`lowkey-stream`)
 
-Open-source music streaming **Web PWA** (`v119`) and **Native Android** app (`v1.3.1` / Build `6`) built with Kotlin, Jetpack Compose, and Jetpack Media3 — unifying restriction-free YouTube playback, open-source audio providers, region-scoped and search-driven single-song mixes, swipe gestures, persistent queues, offline audio caching, and direct in-app GitHub updates.
+Open-source music streaming **Web PWA** (`v119`) and **Native Android** app (`v1.3.2` / Build `7`) built with Kotlin, Jetpack Compose, and Jetpack Media3 — unifying restriction-free YouTube playback, open-source audio providers, region-scoped and search-driven single-song mixes, swipe gestures, persistent queues, offline audio caching, and direct in-app GitHub updates.
 
 > **Latest Downloads**
-> - **Android APK (in repository):** [`downloads/lowkey-v1.3.1.apk`](downloads/lowkey-v1.3.1.apk) (`v1.3.1` · Build `6`)
+> - **Android APK (in repository):** [`downloads/lowkey-v1.3.2.apk`](downloads/lowkey-v1.3.2.apk) (`v1.3.2` · Build `7`)
 > - **GitHub Releases:** [Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases)
 > - **Web App (GitHub Pages mirrors & standalone web):** Serve root with `python server.py` or host statically (Piped YouTube search fallback works automatically without Python).
 
@@ -24,7 +24,7 @@ Open-source music streaming **Web PWA** (`v119`) and **Native Android** app (`v1
 - **Region & Era Isolation:** Customize Home, Discover, and Library mixes strictly to your selected location (`India`, `Global`, `US`, `UK`, `South Korea`, `Japan`, `Latin America`), regional industries, and era (`90s`, `2000s Nostalgia`, `Latest Modern`).
 
 ### 3. Lowkey Shield & Multi-Source Search
-- **Lowkey Shield (Brave + uBlock Engine on Android):** 4-layer protection blocking ad/tracker domains, stripping YouTube `adPlacements`/`playerAds` JSON, auto-skipping ad overlays, hiding cosmetic ad containers, and isolating cookies via `youtube-nocookie.com`.
+- **Lowkey Shield (Brave + uBlock Engine on Android):** 4-layer protection blocking ad/tracker domains, pruning `ytInitialPlayerResponse` / XHR / `fetch` ad payloads at `document_start`, hiding cosmetic ad containers and `.ad-showing` frames at zero latency, auto-skipping ad overlays without playback/UI twitch, and isolating cookies via `youtube-nocookie.com`.
 - **Lowkey Shield Browser (Opt-In for Restricted Search Videos):** If you toggle **Restriction-free** off in Search and tap an owner-restricted track (`Shield Browser` badge), Lowkey opens it inside an in-app Shield-protected YouTube browser overlay with background notification controls.
 - **Minimalist Search & Provider Toggles:** Clean platform dropdown (`All`, `YouTube`, `Spotube`, `Audius`, `Archive`, `Open Radio`, `Podcasts`, `MusicBrainz`, `Catalog`, `Local`), **Restriction-free** & **30s preview** toggles (explicitly labeled `Catalog / 30-second preview`), and per-platform enable/disable switches in **Settings**.
 
@@ -63,7 +63,7 @@ See [`pc-server/README.md`](pc-server/README.md) for running an isolated desktop
 
 ## Native Android (`android/`)
 
-- **APK Download:** [`downloads/lowkey-v1.3.1.apk`](downloads/lowkey-v1.3.1.apk) (`v1.3.1` / Build `6`) or the [GitHub Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases).
+- **APK Download:** [`downloads/lowkey-v1.3.2.apk`](downloads/lowkey-v1.3.2.apk) (`v1.3.2` / Build `7`) or the [GitHub Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases).
 - **Consistent Signing Key (`v1.3.1+`):** Both local builds and GitHub Actions CI use [`android/app/lowkey-debug.keystore`](android/app/lowkey-debug.keystore) so future updates via GitHub Releases upgrade cleanly in place without `package conflicts with an existing package` errors. *(If upgrading from a pre-`v1.3.1` build signed with an older ephemeral/machine keystore, uninstall that older build once before installing `v1.3.1`.)*
 
 Requires JDK 17+ and Android SDK Platform 35. Open `android/` in Android Studio or build/test from the CLI:

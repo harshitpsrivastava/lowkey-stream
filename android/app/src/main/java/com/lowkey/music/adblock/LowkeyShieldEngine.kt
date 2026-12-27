@@ -3,6 +3,7 @@ package com.lowkey.music.adblock
 import android.net.Uri
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
+import java.net.URI
 import java.util.Locale
 
 data class ShieldConfig(
@@ -186,15 +187,20 @@ object LowkeyShieldEngine {
         if (!config.shieldsEnabled || !config.blockTrackersAndAds || urlString.isNullOrBlank()) {
             return BlockVerdict(blocked = false)
         }
-        val uri = runCatching { Uri.parse(urlString) }.getOrNull() ?: return BlockVerdict(blocked = false)
-        val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
+        val parsedJavaUri = runCatching { URI(urlString) }.getOrNull()
+        val androidUri = if (parsedJavaUri?.scheme == null || parsedJavaUri.host == null) {
+            runCatching { Uri.parse(urlString) }.getOrNull()
+        } else {
+            null
+        }
+        val scheme = (parsedJavaUri?.scheme ?: androidUri?.scheme)?.lowercase(Locale.US).orEmpty()
         if (scheme != "http" && scheme != "https") {
             return BlockVerdict(blocked = false)
         }
 
-        val host = uri.host?.lowercase(Locale.US).orEmpty()
-        val path = uri.path?.lowercase(Locale.US).orEmpty()
-        val query = uri.encodedQuery?.lowercase(Locale.US).orEmpty()
+        val host = (parsedJavaUri?.host ?: androidUri?.host)?.lowercase(Locale.US).orEmpty()
+        val path = (parsedJavaUri?.path ?: androidUri?.path)?.lowercase(Locale.US).orEmpty()
+        val query = (parsedJavaUri?.rawQuery ?: androidUri?.encodedQuery)?.lowercase(Locale.US).orEmpty()
 
         val matchedDomain = AD_TRACKER_DOMAINS.firstOrNull { domain ->
             host == domain || host.endsWith(".$domain")
@@ -225,7 +231,8 @@ object LowkeyShieldEngine {
         if (host.endsWith(".googlevideo.com") && path.contains("videoplayback")) {
             if (query.contains("&oad=") || query.startsWith("oad=") ||
                 query.contains("&adformat=") || query.startsWith("adformat=") ||
-                query.contains("&ad_type=") || query.contains("&ctier=l")
+                query.contains("&ad_type=") || query.contains("&ad_flags=") ||
+                query.contains("&ctier=l")
             ) {
                 return BlockVerdict(blocked = true, matchedRule = "googlevideo-ad-stream")
             }
@@ -261,7 +268,8 @@ object LowkeyShieldEngine {
     }
 
     /**
-     * Generates the uBlock-style cosmetic CSS filter + player JSON ad-prune & skip-button scriptlet.
+     * Generates the uBlock-style cosmetic CSS filter + document-start JSON/XHR/fetch ad-prune
+     * and zero-twitch ad-masking scriptlet.
      */
     fun buildShieldInjectionScript(config: ShieldConfig): String {
         if (!config.shieldsEnabled) return ""
@@ -272,26 +280,37 @@ object LowkeyShieldEngine {
         return """
             (function() {
               try {
-                if (${injectCosmetic} && !document.getElementById('lowkey-shield-cosmetic')) {
-                  var style = document.createElement('style');
-                  style.id = 'lowkey-shield-cosmetic';
-                  style.textContent = [
-                    '#player-ads',
-                    '.ytp-ad-module',
-                    '.ytp-ad-overlay-container',
-                    '.ytp-ad-player-overlay',
-                    '.ytp-ad-player-overlay-instream-info',
-                    '.ytp-ad-image-overlay',
-                    '.ytp-ad-text-overlay',
-                    '.ytp-ad-action-interstitial',
-                    '.ytp-paid-content-overlay',
-                    'ytd-ad-slot-renderer',
-                    'ytd-banner-promo-renderer',
-                    'ytd-player-legacy-desktop-watch-ads-renderer',
-                    '.ytp-suggested-action'
-                  ].join(',') + ' { display: none !important; opacity: 0 !important; pointer-events: none !important; }';
-                  (document.head || document.documentElement).appendChild(style);
-                }
+                var ensureCosmeticStyles = function() {
+                  var host = document.head || document.documentElement;
+                  if (!host) return;
+                  if (${injectCosmetic} && !document.getElementById('lowkey-shield-cosmetic')) {
+                    var style = document.createElement('style');
+                    style.id = 'lowkey-shield-cosmetic';
+                    style.textContent = [
+                      '#player-ads',
+                      '.ytp-ad-module',
+                      '.ytp-ad-overlay-container',
+                      '.ytp-ad-player-overlay',
+                      '.ytp-ad-player-overlay-instream-info',
+                      '.ytp-ad-image-overlay',
+                      '.ytp-ad-text-overlay',
+                      '.ytp-ad-action-interstitial',
+                      '.ytp-paid-content-overlay',
+                      'ytd-ad-slot-renderer',
+                      'ytd-banner-promo-renderer',
+                      'ytd-player-legacy-desktop-watch-ads-renderer',
+                      '.ytp-suggested-action'
+                    ].join(',') + ' { display: none !important; opacity: 0 !important; pointer-events: none !important; }';
+                    host.appendChild(style);
+                  }
+                  if (${injectScriptlet} && !document.getElementById('lowkey-shield-ad-mask')) {
+                    var maskStyle = document.createElement('style');
+                    maskStyle.id = 'lowkey-shield-ad-mask';
+                    maskStyle.textContent = '.html5-video-player.ad-showing video.html5-main-video, .html5-video-player.ad-interrupting video.html5-main-video, .html5-video-player.ad-created.ad-showing video { opacity: 0 !important; visibility: hidden !important; }';
+                    host.appendChild(maskStyle);
+                  }
+                };
+                ensureCosmeticStyles();
 
                 if (${injectScriptlet} && !window.__lowkeyShieldInstalled) {
                   window.__lowkeyShieldInstalled = true;
@@ -301,14 +320,31 @@ object LowkeyShieldEngine {
                     if ('playerAds' in obj) delete obj.playerAds;
                     if ('adSlots' in obj) delete obj.adSlots;
                     if ('adBreakHeartbeatParams' in obj) delete obj.adBreakHeartbeatParams;
+                    if ('adBreakParams' in obj) delete obj.adBreakParams;
+                    if ('adInfo' in obj) delete obj.adInfo;
+                    if (obj.playerConfig && typeof obj.playerConfig === 'object' && 'adConfig' in obj.playerConfig) {
+                      delete obj.playerConfig.adConfig;
+                    }
                     if (obj.playerResponse && typeof obj.playerResponse === 'object') {
                       prunePlayerAds(obj.playerResponse);
                     }
                     return obj;
                   };
 
-                  if (window.ytInitialPlayerResponse) {
-                    prunePlayerAds(window.ytInitialPlayerResponse);
+                  var trappedInitialResp = window.ytInitialPlayerResponse
+                    ? prunePlayerAds(window.ytInitialPlayerResponse)
+                    : undefined;
+                  try {
+                    Object.defineProperty(window, 'ytInitialPlayerResponse', {
+                      configurable: true,
+                      enumerable: true,
+                      get: function() { return trappedInitialResp; },
+                      set: function(val) { trappedInitialResp = prunePlayerAds(val); }
+                    });
+                  } catch (e) {
+                    if (window.ytInitialPlayerResponse) {
+                      prunePlayerAds(window.ytInitialPlayerResponse);
+                    }
                   }
 
                   var origParse = JSON.parse;
@@ -317,14 +353,105 @@ object LowkeyShieldEngine {
                     return prunePlayerAds(parsed);
                   };
 
-                  if (window.Response && window.Response.prototype && window.Response.prototype.json) {
-                    var origJson = window.Response.prototype.json;
-                    window.Response.prototype.json = function() {
-                      return origJson.apply(this, arguments).then(prunePlayerAds);
+                  var hasAdKeys = function(txt) {
+                    return typeof txt === 'string' && (
+                      txt.indexOf('adPlacements') !== -1 ||
+                      txt.indexOf('playerAds') !== -1 ||
+                      txt.indexOf('adSlots') !== -1 ||
+                      txt.indexOf('adBreakHeartbeatParams') !== -1
+                    );
+                  };
+
+                  if (typeof window.fetch === 'function') {
+                    var origFetch = window.fetch;
+                    window.fetch = function(input, init) {
+                      try {
+                        var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                        if (reqUrl && (
+                          reqUrl.indexOf('/youtubei/v1/player/ad_break') !== -1 ||
+                          reqUrl.indexOf('/pagead/') !== -1 ||
+                          reqUrl.indexOf('/api/stats/ads') !== -1 ||
+                          reqUrl.indexOf('/get_midroll_info') !== -1 ||
+                          reqUrl.indexOf('/ptracking') !== -1
+                        )) {
+                          return Promise.resolve(new Response('{}', {
+                            status: 200,
+                            headers: { 'Content-Type': 'application/json' }
+                          }));
+                        }
+                      } catch (e) {}
+                      return origFetch.apply(this, arguments);
                     };
                   }
 
+                  if (window.Response && window.Response.prototype) {
+                    if (window.Response.prototype.json) {
+                      var origJson = window.Response.prototype.json;
+                      window.Response.prototype.json = function() {
+                        return origJson.apply(this, arguments).then(prunePlayerAds);
+                      };
+                    }
+                    if (window.Response.prototype.text) {
+                      var origText = window.Response.prototype.text;
+                      window.Response.prototype.text = function() {
+                        return origText.apply(this, arguments).then(function(txt) {
+                          if (!hasAdKeys(txt)) return txt;
+                          try {
+                            return JSON.stringify(prunePlayerAds(origParse(txt)));
+                          } catch (e) {
+                            return txt;
+                          }
+                        });
+                      };
+                    }
+                  }
+
+                  if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
+                    var origXhrOpen = window.XMLHttpRequest.prototype.open;
+                    window.XMLHttpRequest.prototype.open = function(method, url) {
+                      this.__lowkeyXhrUrl = typeof url === 'string' ? url : '';
+                      return origXhrOpen.apply(this, arguments);
+                    };
+                    var textDesc = Object.getOwnPropertyDescriptor(window.XMLHttpRequest.prototype, 'responseText');
+                    if (textDesc && textDesc.get) {
+                      var origGetText = textDesc.get;
+                      Object.defineProperty(window.XMLHttpRequest.prototype, 'responseText', {
+                        configurable: true,
+                        get: function() {
+                          var raw = origGetText.call(this);
+                          if (this.readyState === 4 && hasAdKeys(raw)) {
+                            try {
+                              return JSON.stringify(prunePlayerAds(origParse(raw)));
+                            } catch (e) {}
+                          }
+                          return raw;
+                        }
+                      });
+                    }
+                    var respDesc = Object.getOwnPropertyDescriptor(window.XMLHttpRequest.prototype, 'response');
+                    if (respDesc && respDesc.get) {
+                      var origGetResp = respDesc.get;
+                      Object.defineProperty(window.XMLHttpRequest.prototype, 'response', {
+                        configurable: true,
+                        get: function() {
+                          var val = origGetResp.call(this);
+                          if (this.readyState === 4) {
+                            if (typeof val === 'string' && hasAdKeys(val)) {
+                              try {
+                                return JSON.stringify(prunePlayerAds(origParse(val)));
+                              } catch (e) {}
+                            } else if (val && typeof val === 'object') {
+                              return prunePlayerAds(val);
+                            }
+                          }
+                          return val;
+                        }
+                      });
+                    }
+                  }
+
                   var neutraliseAds = function() {
+                    ensureCosmeticStyles();
                     var skipSelectors = [
                       '.ytp-ad-skip-button',
                       '.ytp-ad-skip-button-modern',
@@ -337,28 +464,54 @@ object LowkeyShieldEngine {
                       if (btn && typeof btn.click === 'function') btn.click();
                     }
                     var player = document.querySelector('.html5-video-player');
-                    var video = document.querySelector('video.html5-main-video');
+                    if (player && !player.__lowkeyClassObserver) {
+                      player.__lowkeyClassObserver = new MutationObserver(neutraliseAds);
+                      player.__lowkeyClassObserver.observe(player, { attributes: true, attributeFilter: ['class'] });
+                    }
+                    var video = document.querySelector('video.html5-main-video') || document.querySelector('video');
                     if (player && video) {
-                      if (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')) {
-                        if (!video.muted) {
-                          window.__lowkeyMutedByAd = true;
-                          video.muted = true;
-                        }
-                        if (isFinite(video.duration) && video.duration > 0 && video.currentTime < video.duration - 0.35) {
+                      var isAd = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting');
+                      var mp = document.getElementById('movie_player');
+                      if (isAd) {
+                        window.__lowkeyMutedByAd = true;
+                        window.__lowkeyAdSuppressUntil = Date.now() + 180;
+                        if (!video.muted) video.muted = true;
+                        if (video.volume > 0) video.volume = 0;
+                        if (mp && typeof mp.mute === 'function') mp.mute();
+                        try { video.playbackRate = 16; } catch (e) {}
+                        if (isFinite(video.duration) && video.duration > 0.15 && video.currentTime < video.duration - 0.1) {
                           video.currentTime = video.duration;
                         }
-                      } else if (window.__lowkeyMutedByAd) {
-                        window.__lowkeyMutedByAd = false;
-                        video.muted = false;
+                      } else {
+                        if (video.playbackRate !== 1) {
+                          try { video.playbackRate = 1; } catch (e) {}
+                        }
+                        if (window.__lowkeyMutedByAd && Date.now() >= (window.__lowkeyAdSuppressUntil || 0)) {
+                          window.__lowkeyMutedByAd = false;
+                          var tv = (typeof window.__lowkeyTargetVolume === 'number') ? window.__lowkeyTargetVolume : 0.85;
+                          var wantMute = (tv <= 0.01);
+                          video.muted = wantMute;
+                          if (!wantMute) video.volume = tv;
+                          if (mp) {
+                            if (wantMute && typeof mp.mute === 'function') mp.mute();
+                            else if (!wantMute && typeof mp.unMute === 'function') mp.unMute();
+                            if (typeof mp.setVolume === 'function') mp.setVolume(Math.round(tv * 100));
+                          }
+                        }
                       }
                     }
                   };
 
                   if (!window.__lowkeyShieldObserver && document.documentElement) {
                     window.__lowkeyShieldObserver = new MutationObserver(neutraliseAds);
-                    window.__lowkeyShieldObserver.observe(document.documentElement, { childList: true, subtree: true });
+                    window.__lowkeyShieldObserver.observe(document.documentElement, {
+                      childList: true,
+                      subtree: true,
+                      attributes: true,
+                      attributeFilter: ['class']
+                    });
                   }
-                  setInterval(neutraliseAds, 350);
+                  setInterval(neutraliseAds, 80);
                   neutraliseAds();
                 }
               } catch (e) {}
@@ -397,6 +550,25 @@ object LowkeyShieldEngine {
         """.trimIndent()
     }
 
+    private const val EMBED_CHROME_HIDE_CSS =
+        "html, body, #player, #movie_player, .html5-video-player, .html5-video-container { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; background: #000 !important; } " +
+            "video.html5-main-video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; left: 0 !important; top: 0 !important; object-fit: cover !important; visibility: visible !important; opacity: 1 !important; z-index: 1 !important; } " +
+            ".html5-video-player > :not(.html5-video-container), .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom, .ytp-pause-overlay, .ytp-pause-overlay-container, .ytp-watermark, .ytp-youtube-button, .ytp-impression-link, .ytp-copylink-button, .ytp-watch-later-button, .ytp-share-button, .ytp-large-play-button, .ytp-title, .ytp-title-link, .ytp-title-channel, .ytp-show-cards-title, .ytp-endscreen-content, .ytp-ce-element, .ytp-cards-teaser, .ytp-cued-thumbnail-overlay, .ytp-bezel, .ytp-bezel-text-wrapper, .ytp-spinner, .ytp-related-on-error-overlay { display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }"
+
+    fun buildEmbedChromeMaskScript(): String = """
+        (function() {
+          try {
+            if (document.getElementById('lowkey-chrome-hide')) return;
+            var host = document.head || document.documentElement;
+            if (!host) return;
+            var cs = document.createElement('style');
+            cs.id = 'lowkey-chrome-hide';
+            cs.textContent = '$EMBED_CHROME_HIDE_CSS';
+            host.appendChild(cs);
+          } catch (e) {}
+        })();
+    """.trimIndent()
+
     /**
      * Hides all YouTube native overlay controls/chrome so Lowkey's own in-app controls own playback,
      * exposes `window.__lowkeyControl(cmd, arg)`, and streams live progress back to Android.
@@ -416,11 +588,7 @@ object LowkeyShieldEngine {
                   if (!host) return;
                   var cs = document.createElement('style');
                   cs.id = 'lowkey-chrome-hide';
-                  cs.textContent = [
-                    'html, body, #player, #movie_player, .html5-video-player, .html5-video-container { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; background: #000 !important; }',
-                    'video.html5-main-video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; left: 0 !important; top: 0 !important; object-fit: cover !important; visibility: visible !important; opacity: 1 !important; z-index: 1 !important; }',
-                    '.ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom, .ytp-pause-overlay, .ytp-pause-overlay-container, .ytp-watermark, .ytp-youtube-button, .ytp-impression-link, .ytp-copylink-button, .ytp-watch-later-button, .ytp-share-button, .ytp-large-play-button, .ytp-title, .ytp-title-link, .ytp-title-channel, .ytp-show-cards-title, .ytp-endscreen-content, .ytp-ce-element, .ytp-cards-teaser, .ytp-cued-thumbnail-overlay, .ytp-bezel, .ytp-bezel-text-wrapper { display: none !important; opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }'
-                  ].join(' ');
+                  cs.textContent = '$EMBED_CHROME_HIDE_CSS';
                   host.appendChild(cs);
                 };
                 ${VISIBILITY_KEEP_ALIVE_JS.trimIndent()}
@@ -531,7 +699,14 @@ object LowkeyShieldEngine {
                         v.addEventListener('play', report);
                         v.addEventListener('pause', report);
                       }
-                      if (!window.__lowkeyMutedByAd && typeof window.__lowkeyTargetVolume === 'number') {
+                      var adPlayer = document.querySelector('.html5-video-player');
+                      var isAdShowing = !!(adPlayer && (adPlayer.classList.contains('ad-showing') || adPlayer.classList.contains('ad-interrupting')));
+                      var isAdSuppressing = isAdShowing || !!window.__lowkeyMutedByAd || (Date.now() < (window.__lowkeyAdSuppressUntil || 0));
+                      if (isAdSuppressing) {
+                        if (!v.muted) v.muted = true;
+                        return;
+                      }
+                      if (typeof window.__lowkeyTargetVolume === 'number') {
                         var tv = window.__lowkeyTargetVolume;
                         var wantMute = (tv <= 0.01);
                         if (v.muted !== wantMute) v.muted = wantMute;
@@ -540,6 +715,9 @@ object LowkeyShieldEngine {
                       var cur = isFinite(v.currentTime) ? v.currentTime : (mp && mp.getCurrentTime ? mp.getCurrentTime() : 0);
                       var dur = (isFinite(v.duration) && v.duration > 0) ? v.duration : (mp && mp.getDuration ? mp.getDuration() : 0);
                       var playing = !v.paused && !v.ended;
+                      if (playing) {
+                        window.__lowkeyLastPlayingAt = Date.now();
+                      }
                       if (!playing && !v.ended && window.__lowkeyWantPlay && v.readyState >= 2) {
                         if (mp && typeof mp.playVideo === 'function') mp.playVideo();
                         var playRes = v.play();
@@ -550,12 +728,14 @@ object LowkeyShieldEngine {
                         v.pause();
                         playing = false;
                       }
+                      var recentlyPlaying = (Date.now() - (window.__lowkeyLastPlayingAt || 0)) < 700;
+                      var effectivePlaying = playing || (!v.ended && !!window.__lowkeyWantPlay && (recentlyPlaying || v.readyState < 3));
                       var r = v.getBoundingClientRect ? v.getBoundingClientRect() : { width: 0, height: 0 };
                       if (window.LowkeyBridge && window.LowkeyBridge.onProgress) {
                         window.LowkeyBridge.onProgress(
                           Math.max(0, cur || 0),
                           Math.max(0, dur || 0),
-                          playing,
+                          effectivePlaying,
                           v.videoWidth || 0,
                           v.videoHeight || 0,
                           Math.round(r.width || 0),
