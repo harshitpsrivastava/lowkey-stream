@@ -8,6 +8,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import androidx.annotation.OptIn
 import androidx.core.os.bundleOf
@@ -21,9 +23,13 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.SinglePeriodTimeline
+import androidx.media3.exoplayer.source.preload.DefaultPreloadManager
+import androidx.media3.exoplayer.source.preload.TargetPreloadStatusControl
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -59,43 +65,146 @@ class PlaybackService : MediaSessionService() {
     private lateinit var exoPlayer: ExoPlayer
     private lateinit var unifiedPlayer: UnifiedSessionPlayer
     private lateinit var prefs: LowkeyPreferences
+    private lateinit var audioFocusCoordinator: AudioFocusCoordinator
+    private lateinit var mediaSourceFactory: DefaultMediaSourceFactory
+    private var preloadManager: DefaultPreloadManager? = null
+    @Volatile
+    private var currentPreloadIndex: Int = C.INDEX_UNSET
+    private var userVolume: Float = 0.85f
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeVolumeRampRunnable: Runnable? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
         prefs = LowkeyPreferences(this)
+        userVolume = prefs.volume.coerceIn(0f, 1f)
+
+        audioFocusCoordinator = AudioFocusCoordinator(
+            context = this,
+            callbacks = object : AudioFocusCoordinator.Callbacks {
+                override fun onDuckChanged(owner: FocusOwner, duckFactor: Float) {
+                    mainHandler.post {
+                        when (owner) {
+                            FocusOwner.EXOPLAYER -> {
+                                val target = (userVolume * duckFactor).coerceIn(0f, 1f)
+                                smoothRampExoVolume(target, durationMs = 36L)
+                            }
+                            FocusOwner.YOUTUBE -> {
+                                dispatchRemoteCommand("duck", seekMs = (duckFactor * 1000f).toLong())
+                            }
+                            FocusOwner.NONE -> Unit
+                        }
+                    }
+                }
+
+                override fun onFocusLost(owner: FocusOwner, transientLoss: Boolean) {
+                    mainHandler.post {
+                        when (owner) {
+                            FocusOwner.EXOPLAYER -> {
+                                if (::exoPlayer.isInitialized && exoPlayer.isPlaying) {
+                                    exoPlayer.pause()
+                                }
+                            }
+                            FocusOwner.YOUTUBE -> {
+                                // Handled natively by WebView's AudioFocusDelegate
+                            }
+                            FocusOwner.NONE -> Unit
+                        }
+                    }
+                }
+
+                override fun onFocusRegained(owner: FocusOwner) {
+                    mainHandler.post {
+                        when (owner) {
+                            FocusOwner.EXOPLAYER -> {
+                                if (::unifiedPlayer.isInitialized && !unifiedPlayer.isYouTubeMode) {
+                                    smoothRampExoVolume(userVolume, durationMs = 32L)
+                                    exoPlayer.play()
+                                }
+                            }
+                            FocusOwner.YOUTUBE -> {
+                                // Handled natively by WebView's AudioFocusDelegate
+                            }
+                            FocusOwner.NONE -> Unit
+                        }
+                    }
+                }
+            }
+        )
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        exoPlayer = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(MediaCacheProvider.createDataSourceFactory(this)))
-            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
-            .setHandleAudioBecomingNoisy(true)
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 50_000,
+                /* bufferForPlaybackMs = */ 2_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 5_000
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
-            .apply {
-                volume = prefs.volume
-                addListener(object : Player.Listener {
-                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                        if (!unifiedPlayer.isYouTubeMode) persistCurrentSnapshot()
-                    }
 
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        if (!unifiedPlayer.isYouTubeMode) persistCurrentSnapshot()
-                    }
+        mediaSourceFactory = DefaultMediaSourceFactory(MediaCacheProvider.createDataSourceFactory(this))
 
-                    override fun onPositionDiscontinuity(
-                        oldPosition: Player.PositionInfo,
-                        newPosition: Player.PositionInfo,
-                        reason: Int
-                    ) {
-                        if (!unifiedPlayer.isYouTubeMode) persistCurrentSnapshot()
-                    }
-                })
+        val preloadControl = TargetPreloadStatusControl<Int> { rankingIndex ->
+            val cur = currentPreloadIndex
+            if (cur == C.INDEX_UNSET) return@TargetPreloadStatusControl null
+            when (rankingIndex - cur) {
+                1 -> DefaultPreloadManager.Status(
+                    DefaultPreloadManager.Status.STAGE_LOADED_FOR_DURATION_MS,
+                    8_000L
+                )
+                2 -> DefaultPreloadManager.Status(
+                    DefaultPreloadManager.Status.STAGE_SOURCE_PREPARED
+                )
+                else -> null
             }
+        }
+
+        val preloadBuilder = DefaultPreloadManager.Builder(this, preloadControl)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(loadControl)
+
+        exoPlayer = preloadBuilder.buildExoPlayer(
+            ExoPlayer.Builder(this)
+                .setMediaSourceFactory(mediaSourceFactory)
+                .setLoadControl(loadControl)
+                // Single-authority AudioFocusCoordinator prevents ExoPlayer vs WebView focus fights
+                .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
+                .setHandleAudioBecomingNoisy(true)
+        ).apply {
+            setWakeMode(C.WAKE_MODE_NETWORK)
+            volume = userVolume
+            addListener(object : Player.Listener {
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    syncPreloadIndexFromPlayer()
+                    if (!unifiedPlayer.isYouTubeMode) persistCurrentSnapshot()
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (!unifiedPlayer.isYouTubeMode) {
+                        if (!isPlaying && exoPlayer.playbackState == Player.STATE_ENDED) {
+                            audioFocusCoordinator.abandonIfOwner(FocusOwner.EXOPLAYER)
+                        }
+                        persistCurrentSnapshot()
+                    }
+                }
+
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int
+                ) {
+                    if (!unifiedPlayer.isYouTubeMode) persistCurrentSnapshot()
+                }
+            })
+        }
+        preloadManager = preloadBuilder.build()
 
         unifiedPlayer = UnifiedSessionPlayer(exoPlayer)
 
@@ -184,8 +293,13 @@ class PlaybackService : MediaSessionService() {
         val positionMs = bundle.getLong(EXTRA_YT_POSITION_MS, 0L).coerceAtLeast(0L)
         val durationMs = bundle.getLong(EXTRA_YT_DURATION_MS, 0L).coerceAtLeast(0L)
 
-        if (!unifiedPlayer.isYouTubeMode) {
+        if (!unifiedPlayer.isYouTubeMode && exoPlayer.isPlaying) {
             exoPlayer.pause()
+        }
+        if (playing) {
+            audioFocusCoordinator.requestFocusFor(FocusOwner.YOUTUBE)
+        } else {
+            audioFocusCoordinator.abandonIfOwner(FocusOwner.YOUTUBE)
         }
         updateWakeLock(playing)
         val stateChanged = unifiedPlayer.syncYouTubeState(
@@ -206,9 +320,78 @@ class PlaybackService : MediaSessionService() {
 
     private fun handleClearYouTube() {
         updateWakeLock(false)
+        audioFocusCoordinator.abandonIfOwner(FocusOwner.YOUTUBE)
         unifiedPlayer.clearYouTubeState()
         mediaSession?.let { session ->
             onUpdateNotification(session, exoPlayer.playWhenReady)
+        }
+    }
+
+    private fun smoothRampExoVolume(targetVolume: Float, durationMs: Long = 30L) {
+        val clamped = targetVolume.coerceIn(0f, 1f)
+        activeVolumeRampRunnable?.let { mainHandler.removeCallbacks(it) }
+        activeVolumeRampRunnable = null
+        if (!::exoPlayer.isInitialized) return
+        val start = exoPlayer.volume.coerceIn(0f, 1f)
+        if (durationMs <= 0L || kotlin.math.abs(start - clamped) < 0.015f) {
+            exoPlayer.volume = clamped
+            return
+        }
+        val steps = AudioFocusCoordinator.interpolateRampSteps(start, clamped, steps = 6)
+        val stepDelayMs = (durationMs / steps.size).coerceAtLeast(3L)
+        var stepIndex = 0
+        val runnable = object : Runnable {
+            override fun run() {
+                if (!::exoPlayer.isInitialized || stepIndex >= steps.size) {
+                    activeVolumeRampRunnable = null
+                    return
+                }
+                exoPlayer.volume = steps[stepIndex]
+                stepIndex += 1
+                if (stepIndex < steps.size) {
+                    mainHandler.postDelayed(this, stepDelayMs)
+                } else {
+                    activeVolumeRampRunnable = null
+                }
+            }
+        }
+        activeVolumeRampRunnable = runnable
+        mainHandler.post(runnable)
+    }
+
+    private fun syncPreloadIndexFromPlayer() {
+        val pm = preloadManager ?: return
+        val idx = exoPlayer.currentMediaItemIndex
+        if (idx >= 0) {
+            currentPreloadIndex = idx
+            runCatching {
+                pm.setCurrentPlayingIndex(idx)
+                pm.invalidate()
+            }
+        }
+    }
+
+    private fun registerPreloadQueueAndSources(
+        mediaItems: List<MediaItem>,
+        startIndex: Int
+    ): List<MediaSource> {
+        val pm = preloadManager ?: return mediaItems.map { mediaSourceFactory.createMediaSource(it) }
+        val safeIdx = if (mediaItems.isEmpty()) C.INDEX_UNSET else startIndex.coerceIn(0, mediaItems.lastIndex)
+        currentPreloadIndex = safeIdx
+        return runCatching {
+            pm.reset()
+            mediaItems.forEachIndexed { idx, item ->
+                pm.add(item, idx)
+            }
+            if (safeIdx != C.INDEX_UNSET) {
+                pm.setCurrentPlayingIndex(safeIdx)
+                pm.invalidate()
+            }
+            mediaItems.map { item ->
+                pm.getMediaSource(item) ?: mediaSourceFactory.createMediaSource(item)
+            }
+        }.getOrElse {
+            mediaItems.map { mediaSourceFactory.createMediaSource(it) }
         }
     }
 
@@ -237,10 +420,19 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         persistCurrentSnapshot()
         updateWakeLock(false)
+        activeVolumeRampRunnable?.let { mainHandler.removeCallbacks(it) }
+        activeVolumeRampRunnable = null
+        audioFocusCoordinator.release()
         mediaSession?.run {
             exoPlayer.release()
+            preloadManager?.release()
+            preloadManager = null
             release()
             mediaSession = null
+        } ?: run {
+            if (::exoPlayer.isInitialized) exoPlayer.release()
+            preloadManager?.release()
+            preloadManager = null
         }
         serviceScope.cancel()
         super.onDestroy()
@@ -570,13 +762,99 @@ class PlaybackService : MediaSessionService() {
         override fun hasPreviousMediaItem(): Boolean = if (isYouTubeMode) true else super.hasPreviousMediaItem()
         override fun hasNextMediaItem(): Boolean = if (isYouTubeMode) true else super.hasNextMediaItem()
 
+        override fun setMediaItems(
+            mediaItems: List<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long
+        ) {
+            if (isYouTubeMode) {
+                clearYouTubeState()
+            }
+            delegate.stop()
+            delegate.clearMediaItems()
+            val sources = registerPreloadQueueAndSources(mediaItems, startIndex)
+            delegate.setMediaSources(sources, startIndex, startPositionMs)
+        }
+
+        override fun setMediaItems(mediaItems: List<MediaItem>, resetPosition: Boolean) {
+            val startIdx = if (resetPosition) 0 else delegate.currentMediaItemIndex.coerceAtLeast(0)
+            val startPos = if (resetPosition) 0L else delegate.currentPosition.coerceAtLeast(0L)
+            setMediaItems(mediaItems, startIdx, startPos)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem) {
+            setMediaItems(listOf(mediaItem), 0, 0L)
+        }
+
+        override fun clearMediaItems() {
+            super.clearMediaItems()
+            currentPreloadIndex = C.INDEX_UNSET
+            preloadManager?.reset()
+            audioFocusCoordinator.abandonIfOwner(FocusOwner.EXOPLAYER)
+        }
+
+        override fun addMediaItem(mediaItem: MediaItem) {
+            val pm = preloadManager
+            val nextIdx = delegate.mediaItemCount
+            if (pm != null) {
+                val src = runCatching {
+                    pm.add(mediaItem, nextIdx)
+                    pm.invalidate()
+                    pm.getMediaSource(mediaItem)
+                }.getOrNull() ?: mediaSourceFactory.createMediaSource(mediaItem)
+                delegate.addMediaSource(src)
+            } else {
+                super.addMediaItem(mediaItem)
+            }
+        }
+
+        override fun setVolume(volume: Float) {
+            val clamped = volume.coerceIn(0f, 1f)
+            userVolume = clamped
+            prefs.volume = clamped
+            if (isYouTubeMode) {
+                val effective = (clamped * audioFocusCoordinator.duckFactor).coerceIn(0f, 1f)
+                dispatchRemoteCommand("volume", seekMs = (effective * 1000f).toLong())
+            } else {
+                smoothRampExoVolume(clamped * audioFocusCoordinator.duckFactor, durationMs = 28L)
+            }
+        }
+
+        override fun getVolume(): Float =
+            if (isYouTubeMode) userVolume else super.getVolume()
+
         override fun prepare() {
             if (!isYouTubeMode) super.prepare()
+        }
+
+        fun pauseFromFocusLoss() {
+            if (!isYouTubeMode) return
+            isYouTubePlaying = false
+            updateWakeLock(false)
+            dispatchRemoteCommand("pause")
+            listeners.forEach { l ->
+                l.onPlayWhenReadyChanged(false, Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS)
+                l.onIsPlayingChanged(false)
+            }
+            mediaSession?.let { onUpdateNotification(it, false) }
+        }
+
+        fun playFromFocusRegained() {
+            if (!isYouTubeMode) return
+            isYouTubePlaying = true
+            updateWakeLock(true)
+            dispatchRemoteCommand("play")
+            listeners.forEach { l ->
+                l.onPlayWhenReadyChanged(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                l.onIsPlayingChanged(true)
+            }
+            mediaSession?.let { onUpdateNotification(it, true) }
         }
 
         override fun play() {
             if (isYouTubeMode) {
                 isYouTubePlaying = true
+                audioFocusCoordinator.requestFocusFor(FocusOwner.YOUTUBE)
                 updateWakeLock(true)
                 dispatchRemoteCommand("play")
                 listeners.forEach { l ->
@@ -585,6 +863,9 @@ class PlaybackService : MediaSessionService() {
                 }
                 mediaSession?.let { onUpdateNotification(it, true) }
             } else {
+                audioFocusCoordinator.requestFocusFor(FocusOwner.EXOPLAYER)
+                val targetVol = (userVolume * audioFocusCoordinator.duckFactor).coerceIn(0f, 1f)
+                smoothRampExoVolume(targetVol, durationMs = 24L)
                 super.play()
             }
         }
@@ -592,6 +873,7 @@ class PlaybackService : MediaSessionService() {
         override fun pause() {
             if (isYouTubeMode) {
                 isYouTubePlaying = false
+                audioFocusCoordinator.abandonIfOwner(FocusOwner.YOUTUBE)
                 updateWakeLock(false)
                 dispatchRemoteCommand("pause")
                 listeners.forEach { l ->
@@ -600,6 +882,7 @@ class PlaybackService : MediaSessionService() {
                 }
                 mediaSession?.let { onUpdateNotification(it, false) }
             } else {
+                audioFocusCoordinator.abandonIfOwner(FocusOwner.EXOPLAYER)
                 super.pause()
             }
         }
@@ -608,6 +891,13 @@ class PlaybackService : MediaSessionService() {
             if (isYouTubeMode) {
                 if (playWhenReady) play() else pause()
             } else {
+                if (playWhenReady) {
+                    audioFocusCoordinator.requestFocusFor(FocusOwner.EXOPLAYER)
+                    val targetVol = (userVolume * audioFocusCoordinator.duckFactor).coerceIn(0f, 1f)
+                    smoothRampExoVolume(targetVol, durationMs = 24L)
+                } else {
+                    audioFocusCoordinator.abandonIfOwner(FocusOwner.EXOPLAYER)
+                }
                 super.setPlayWhenReady(playWhenReady)
             }
         }
@@ -616,6 +906,7 @@ class PlaybackService : MediaSessionService() {
             if (isYouTubeMode) {
                 pause()
             } else {
+                audioFocusCoordinator.abandonIfOwner(FocusOwner.EXOPLAYER)
                 super.stop()
             }
         }

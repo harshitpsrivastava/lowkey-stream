@@ -12,8 +12,8 @@ android {
         applicationId = "com.lowkey.music"
         minSdk = 24
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.3.3"
+        versionCode = 9
+        versionName = "1.3.4"
     }
 
     signingConfigs {
@@ -50,6 +50,19 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    applicationVariants.all {
+        val verName = versionName
+        val buildTypeName = buildType.name
+        outputs.all {
+            val variantOutput = this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            variantOutput?.outputFileName = if (buildTypeName == "debug") {
+                "lowkey-v$verName.apk"
+            } else {
+                "lowkey-v$verName-$buildTypeName.apk"
+            }
+        }
     }
 }
 

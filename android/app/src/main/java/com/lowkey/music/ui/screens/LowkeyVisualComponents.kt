@@ -32,17 +32,24 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
@@ -57,6 +64,8 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -66,6 +75,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -105,8 +115,10 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
+import com.lowkey.music.model.AppTutorialCatalog
 import com.lowkey.music.model.PlaylistMix
 import com.lowkey.music.model.TrackItem
+import com.lowkey.music.model.TutorialDestination
 import com.lowkey.music.model.UnifiedSearchEntry
 import com.lowkey.music.model.YouTubeItem
 import com.lowkey.music.ui.LowkeyUiState
@@ -967,13 +979,15 @@ fun WebSettingsAccordionCard(
             ) {
                 leadingBadge()
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = eyebrow.uppercase(),
-                        color = LowkeyMuted,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.1.sp
-                    )
+                    if (eyebrow.isNotBlank()) {
+                        Text(
+                            text = eyebrow.uppercase(),
+                            color = LowkeyMuted,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.1.sp
+                        )
+                    }
                     Text(
                         text = title,
                         color = LowkeyText,
@@ -2076,6 +2090,227 @@ private fun YouTubeQueueRowItem(
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LowkeyTutorialOverlay(
+    stepIndex: Int,
+    onSelectStep: (Int) -> Unit,
+    onNext: () -> Unit,
+    onBack: () -> Unit,
+    onSkip: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val steps = AppTutorialCatalog.steps
+    if (steps.isEmpty()) return
+    val safeIndex = stepIndex.coerceIn(0, steps.lastIndex)
+    val step = steps[safeIndex]
+    val isLastStep = safeIndex == steps.lastIndex
+    val stepIcon = when (step.destination) {
+        TutorialDestination.HOME -> Icons.Filled.Home
+        TutorialDestination.SEARCH -> Icons.Filled.Search
+        TutorialDestination.DISCOVER -> Icons.Filled.Explore
+        TutorialDestination.LIBRARY -> Icons.Filled.LibraryMusic
+        TutorialDestination.LOCAL -> Icons.Filled.MusicNote
+        TutorialDestination.PLAYER -> Icons.Filled.PlayArrow
+        TutorialDestination.SETTINGS -> Icons.Filled.Shield
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.72f))
+            .clickable(onClick = {})
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = LowkeySurface,
+            border = BorderStroke(1.dp, LowkeyLine),
+            tonalElevation = 8.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = LowkeyLime.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, LowkeyLime.copy(alpha = 0.40f))
+                    ) {
+                        Text(
+                            text = "STEP ${safeIndex + 1} / ${steps.size} · ${step.destination.badgeLabel}",
+                            color = LowkeyLime,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+
+                    TextButton(
+                        onClick = onSkip,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Skip",
+                            color = LowkeyIce,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = LowkeyLime.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, LowkeyLime.copy(alpha = 0.45f)),
+                        modifier = Modifier.size(46.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = stepIcon,
+                                contentDescription = null,
+                                tint = LowkeyLime,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = step.title,
+                            color = LowkeyText,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = step.subtitle,
+                            color = LowkeyMuted,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = LowkeyCard,
+                    border = BorderStroke(1.dp, LowkeyLine),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        step.highlights.forEach { tip ->
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = LowkeyLime,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(15.dp)
+                                )
+                                Text(
+                                    text = tip,
+                                    color = LowkeyText,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    steps.forEachIndexed { idx, _ ->
+                        val active = idx == safeIndex
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .height(7.dp)
+                                .width(if (active) 22.dp else 7.dp)
+                                .clip(CircleShape)
+                                .background(if (active) LowkeyLime else LowkeyLine)
+                                .clickable { onSelectStep(idx) }
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (safeIndex > 0) {
+                        OutlinedButton(
+                            onClick = onBack,
+                            border = BorderStroke(1.dp, LowkeyLine)
+                        ) {
+                            Text("Back", color = LowkeyText, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onSkip,
+                            border = BorderStroke(1.dp, LowkeyLine)
+                        ) {
+                            Text("Explore Now", color = LowkeyMuted, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    Button(
+                        onClick = onNext,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LowkeyLime,
+                            contentColor = LowkeyOnAccent
+                        )
+                    ) {
+                        Text(
+                            text = if (isLastStep) "Start Exploring" else "Next",
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (!isLastStep) {
+                            Spacer(Modifier.width(5.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }

@@ -30,7 +30,9 @@ import com.lowkey.music.data.ApkInstallOutcome
 import com.lowkey.music.data.GitHubUpdateChecker
 import com.lowkey.music.data.GitHubUpdateInfo
 import com.lowkey.music.data.LowkeyPreferences
+import com.lowkey.music.data.SponsorBlockRepository
 import com.lowkey.music.data.SpotubeRepository
+import com.lowkey.music.model.AppTutorialCatalog
 import com.lowkey.music.model.EraStyle
 import com.lowkey.music.model.GreetingSchedule
 import com.lowkey.music.model.GreetingSlot
@@ -44,6 +46,7 @@ import com.lowkey.music.model.SearchPlatformFilterOption
 import com.lowkey.music.model.SearchPlatformId
 import com.lowkey.music.model.SearchTasteCatalog
 import com.lowkey.music.model.TrackItem
+import com.lowkey.music.model.TutorialDestination
 import com.lowkey.music.model.UnifiedPlaybackSnapshot
 import com.lowkey.music.model.UnifiedSearchEntry
 import com.lowkey.music.model.YouTubeItem
@@ -83,6 +86,8 @@ data class LowkeyUiState(
     val selectedLocation: RegionPreset = RegionCatalog.byId("IN"),
     val profileName: String = "",
     val showProfileDialog: Boolean = false,
+    val showAppTutorial: Boolean = false,
+    val tutorialStepIndex: Int = 0,
     val greetingSlot: GreetingSlot = GreetingSchedule.resolve(),
     val selectedStyles: List<String> = RegionCatalog.byId("IN").defaultStyles,
     val selectedEra: EraStyle = EraStyle.TWO_THOUSANDS,
@@ -155,6 +160,16 @@ data class LowkeyUiState(
         get() = activeYouTubeVideo != null
     val hasActivePlayer: Boolean
         get() = activeYouTubeVideo != null || currentTrack != null
+    val nextPreloadYouTubeVideo: YouTubeItem?
+        get() {
+            if (queue.size <= 1 || repeatEnabled || shuffleEnabled || activeYouTubeVideo == null) return null
+            val idx = currentQueueIndex
+            if (idx !in queue.indices) return null
+            val nextEntry = queue.getOrNull((idx + 1) % queue.size) as? UnifiedSearchEntry.Video ?: return null
+            val nextVideo = nextEntry.video
+            if (nextVideo.videoId == activeYouTubeVideo.videoId || nextVideo.isEmbedRestricted) return null
+            return nextVideo
+        }
     val availableSearchPlatformOptions: List<SearchPlatformFilterOption>
         get() = SearchFilterCatalog.options.filter { opt ->
             opt.id == "all" || opt.id == "spotube" || opt.id == "local" || opt.id in enabledPlatformIds
@@ -212,6 +227,8 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
     private var searchJob: Job? = null
     private var mixLoadJob: Job? = null
     private var collageWarmupJob: Job? = null
+    private var sponsorLookupJob: Job? = null
+    private var lastSponsorLookupVideoId: String? = null
     private var pendingControllerAction: ((MediaController) -> Unit)? = null
     private var recommendationRotationOffset: Int = 0
     private var lastSyncedYtNotificationKey: String? = null
@@ -252,6 +269,17 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                     val seekMs = intent.getLongExtra(PlaybackService.EXTRA_SEEK_MS, 0L)
                     seekTo(seekMs)
                 }
+                "volume" -> {
+                    val volScaled = intent.getLongExtra(PlaybackService.EXTRA_SEEK_MS, 850L)
+                    val target = (volScaled.toFloat() / 1000f).coerceIn(0f, 1f)
+                    _uiState.update { it.copy(volume = target) }
+                    _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('volume', $target);")
+                }
+                "duck" -> {
+                    val duckScaled = intent.getLongExtra(PlaybackService.EXTRA_SEEK_MS, 1000L)
+                    val factor = (duckScaled.toFloat() / 1000f).coerceIn(0.05f, 1f)
+                    _youtubeJsCommands.tryEmit("window.__lowkeySetDuckFactor && window.__lowkeySetDuckFactor($factor);")
+                }
                 "prev" -> skipPrevious()
                 "toggle" -> togglePlayPause()
                 "next" -> skipNext()
@@ -264,6 +292,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         val preset = RegionCatalog.byId(prefs.locationId)
         val savedProfile = prefs.profileName
         val shouldPromptProfile = savedProfile.isBlank() && !prefs.profilePrompted
+        val shouldShowTutorial = !prefs.tutorialCompleted
         val styles = prefs.regionalStyles
         val era = prefs.eraStyle
         val regionMixes = RegionCatalog.buildRegionPlaylists(preset, styles, era)
@@ -276,6 +305,8 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 selectedLocation = preset,
                 profileName = savedProfile,
                 showProfileDialog = shouldPromptProfile,
+                showAppTutorial = shouldShowTutorial,
+                tutorialStepIndex = 0,
                 greetingSlot = GreetingSchedule.resolve(),
                 selectedStyles = styles,
                 selectedEra = era,
@@ -441,6 +472,82 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
     fun dismissProfilePrompt() {
         prefs.profilePrompted = true
         _uiState.update { it.copy(showProfileDialog = false) }
+    }
+
+    private fun previewTabForTutorialStep(stepIndex: Int): MainTab {
+        val step = AppTutorialCatalog.steps.getOrNull(stepIndex) ?: return MainTab.HOME
+        return when (step.destination) {
+            TutorialDestination.HOME -> MainTab.HOME
+            TutorialDestination.SEARCH -> MainTab.SEARCH
+            TutorialDestination.DISCOVER -> MainTab.DISCOVER
+            TutorialDestination.LIBRARY -> MainTab.LIBRARY
+            TutorialDestination.LOCAL -> MainTab.LOCAL
+            TutorialDestination.PLAYER -> MainTab.HOME
+            TutorialDestination.SETTINGS -> MainTab.SETTINGS
+        }
+    }
+
+    fun openAppTutorial(startStep: Int = 0) {
+        val maxIdx = AppTutorialCatalog.steps.lastIndex.coerceAtLeast(0)
+        val safeIdx = startStep.coerceIn(0, maxIdx)
+        _uiState.update {
+            it.copy(
+                showAppTutorial = true,
+                tutorialStepIndex = safeIdx,
+                activeTab = previewTabForTutorialStep(safeIdx)
+            )
+        }
+    }
+
+    fun selectTutorialStep(stepIndex: Int) {
+        val maxIdx = AppTutorialCatalog.steps.lastIndex.coerceAtLeast(0)
+        val safeIdx = stepIndex.coerceIn(0, maxIdx)
+        _uiState.update {
+            it.copy(
+                tutorialStepIndex = safeIdx,
+                activeTab = previewTabForTutorialStep(safeIdx)
+            )
+        }
+    }
+
+    fun nextTutorialStep() {
+        val cur = _uiState.value.tutorialStepIndex
+        val lastIdx = AppTutorialCatalog.steps.lastIndex
+        if (cur < lastIdx) {
+            selectTutorialStep(cur + 1)
+        } else {
+            completeAppTutorial()
+        }
+    }
+
+    fun prevTutorialStep() {
+        val cur = _uiState.value.tutorialStepIndex
+        if (cur > 0) {
+            selectTutorialStep(cur - 1)
+        }
+    }
+
+    fun skipAppTutorial() {
+        prefs.tutorialCompleted = true
+        _uiState.update {
+            it.copy(
+                showAppTutorial = false,
+                tutorialStepIndex = 0,
+                activeTab = MainTab.HOME
+            )
+        }
+    }
+
+    fun completeAppTutorial() {
+        prefs.tutorialCompleted = true
+        _uiState.update {
+            it.copy(
+                showAppTutorial = false,
+                tutorialStepIndex = 0,
+                activeTab = MainTab.HOME,
+                statusMessage = "You're all set — enjoy exploring Lowkey!"
+            )
+        }
     }
 
     private fun connectToPlaybackService() {
@@ -780,6 +887,43 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         val next = !prefs.shieldBlockThirdPartyCookies
         prefs.shieldBlockThirdPartyCookies = next
         _uiState.update { it.copy(shieldConfig = it.shieldConfig.copy(blockThirdPartyCookies = next)) }
+    }
+
+    fun toggleShieldSponsorSkip() {
+        val next = !prefs.shieldSkipSponsorSegments
+        prefs.shieldSkipSponsorSegments = next
+        _uiState.update { it.copy(shieldConfig = it.shieldConfig.copy(skipSponsorSegments = next)) }
+        if (!next) {
+            _youtubeJsCommands.tryEmit("window.__lowkeySetSkipSegments && window.__lowkeySetSkipSegments([]);")
+        } else {
+            _uiState.value.activeYouTubeVideo?.videoId?.let { vid ->
+                lastSponsorLookupVideoId = null
+                fetchSponsorSegmentsAsync(vid)
+            }
+        }
+    }
+
+    private fun fetchSponsorSegmentsAsync(videoId: String) {
+        val cfg = _uiState.value.shieldConfig
+        if (!cfg.shieldsEnabled || !cfg.skipSponsorSegments || videoId.isBlank()) {
+            _youtubeJsCommands.tryEmit("window.__lowkeySetSkipSegments && window.__lowkeySetSkipSegments([]);")
+            return
+        }
+        if (lastSponsorLookupVideoId == videoId) return
+        lastSponsorLookupVideoId = videoId
+        sponsorLookupJob?.cancel()
+        sponsorLookupJob = viewModelScope.launch {
+            val segments = SponsorBlockRepository.fetchSkipSegments(videoId)
+            if (_uiState.value.activeYouTubeVideo?.videoId == videoId) {
+                val cfgNow = _uiState.value.shieldConfig
+                val jsPayload = if (cfgNow.shieldsEnabled && cfgNow.skipSponsorSegments) {
+                    SponsorBlockRepository.toJsArrayString(segments)
+                } else {
+                    "[]"
+                }
+                _youtubeJsCommands.tryEmit("window.__lowkeySetSkipSegments && window.__lowkeySetSkipSegments($jsPayload);")
+            }
+        }
     }
 
     fun recordShieldBlocked() {
@@ -1726,6 +1870,9 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 lastPersistedUnifiedPosMs = 0L
                 persistUnifiedSnapshot(playlistIdHint = playlistId, positionMsOverride = 0L)
                 syncYouTubeForegroundService(video = target.video, playing = true)
+                _youtubeJsCommands.tryEmit("window.__lowkeySetSkipSegments && window.__lowkeySetSkipSegments([]);")
+                lastSponsorLookupVideoId = null
+                fetchSponsorSegmentsAsync(target.video.videoId)
             }
             is UnifiedSearchEntry.Audio -> {
                 val track = target.track
@@ -2175,6 +2322,9 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         if (lastPersistedUnifiedPosMs < 0L || kotlin.math.abs(clampedPos - lastPersistedUnifiedPosMs) >= 5_000L) {
             lastPersistedUnifiedPosMs = clampedPos
             persistUnifiedSnapshot(positionMsOverride = clampedPos)
+        }
+        if (lastSponsorLookupVideoId != currentVideo.videoId) {
+            fetchSponsorSegmentsAsync(currentVideo.videoId)
         }
         syncYouTubeForegroundService(
             video = currentVideo,

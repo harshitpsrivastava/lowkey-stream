@@ -2,6 +2,7 @@ package com.lowkey.music.ui.screens
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
@@ -63,11 +64,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -96,6 +101,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -109,10 +115,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -137,6 +145,7 @@ import coil.compose.AsyncImage
 import com.lowkey.music.adblock.LowkeyShieldEngine
 import com.lowkey.music.adblock.ShieldConfig
 import com.lowkey.music.model.EraStyle
+import com.lowkey.music.model.GreetingMode
 import com.lowkey.music.model.PlaylistMix
 import com.lowkey.music.model.RegionCatalog
 import com.lowkey.music.model.SearchFilterCatalog
@@ -182,6 +191,14 @@ fun LowkeyAppScreen(
 
     BackHandler(enabled = state.isPlayerExpanded) {
         viewModel.setPlayerExpanded(false)
+    }
+
+    BackHandler(enabled = state.showAppTutorial) {
+        if (state.tutorialStepIndex > 0) {
+            viewModel.prevTutorialStep()
+        } else {
+            viewModel.skipAppTutorial()
+        }
     }
 
     LaunchedEffect(state.statusMessage) {
@@ -291,9 +308,12 @@ fun LowkeyAppScreen(
             }
         }
         if (activeYouTube != null && (state.youtubeIsPlaying || activatedYouTubeVideoId == activeYouTube.videoId)) {
-            val savedSec = (state.unifiedPositionMs / 1000L).toInt().coerceAtLeast(0)
+            val savedSec = remember(activeYouTube.videoId) {
+                (viewModel.progressState.value.youtubePositionMs / 1000L).toInt().coerceAtLeast(0)
+            }
             UnifiedYouTubeWebViewStage(
                 video = activeYouTube,
+                nextPreloadVideo = state.nextPreloadYouTubeVideo,
                 shieldConfig = state.shieldConfig,
                 initialVolume = state.volume,
                 autoPlay = state.youtubeIsPlaying,
@@ -336,9 +356,24 @@ fun LowkeyAppScreen(
                 modifier = Modifier.zIndex(4f)
             )
         }
+
+        AnimatedVisibility(
+            visible = state.showAppTutorial,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier.zIndex(5f)
+        ) {
+            LowkeyTutorialOverlay(
+                stepIndex = state.tutorialStepIndex,
+                onSelectStep = { viewModel.selectTutorialStep(it) },
+                onNext = { viewModel.nextTutorialStep() },
+                onBack = { viewModel.prevTutorialStep() },
+                onSkip = { viewModel.skipAppTutorial() }
+            )
+        }
     }
 
-    if (state.showProfileDialog) {
+    if (!state.showAppTutorial && state.showProfileDialog) {
         var dialogName by remember(state.profileName, state.showProfileDialog) { mutableStateOf(state.profileName) }
         AlertDialog(
             onDismissRequest = { viewModel.dismissProfilePrompt() },
@@ -391,16 +426,29 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
     val leadMix = state.regionalMoodMixes.firstOrNull()
     val greeting = state.greetingSlot
     val profileInitial = state.displayProfileName.firstOrNull()?.uppercaseChar()?.toString() ?: "J"
+    val accentColor = if (greeting.isNightVibes) Color(0xFFA5B4FC) else LowkeyLime
+    val greetingIcon = when (greeting.mode) {
+        GreetingMode.MORNING -> Icons.Filled.LightMode
+        GreetingMode.AFTERNOON -> Icons.Filled.LightMode
+        GreetingMode.EVENING -> Icons.Filled.AutoAwesome
+        GreetingMode.NIGHT -> Icons.Filled.DarkMode
+    }
+    val shortClock = greeting.formattedDateTime.substringAfter("·", "").trim()
+    val metaLine = listOfNotNull(
+        shortClock.takeIf { it.isNotBlank() },
+        state.selectedLocation.label,
+        state.selectedEra.label
+    ).joinToString(" · ")
     val greetingBgColors = when {
-        greeting.isNightVibes -> listOf(Color(0xFF161C34), Color(0xFF0E111D))
-        LowkeyIsLight -> listOf(LowkeySurface, LowkeyCard.copy(alpha = 0.72f))
-        else -> listOf(LowkeySurface, LowkeyBg)
+        greeting.isNightVibes -> listOf(Color(0xFF171D35), LowkeyCard)
+        LowkeyIsLight -> listOf(LowkeySurface, LowkeyCard)
+        else -> listOf(LowkeySurface, LowkeyCard)
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         item {
             Surface(
@@ -410,76 +458,85 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                     width = 1.dp,
                     color = if (greeting.isNightVibes) Color(0x55A5B4FC) else LowkeyLine
                 ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.openProfilePrompt() }
             ) {
-                Box(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Brush.linearGradient(greetingBgColors))
-                        .padding(16.dp)
+                        .background(Brush.horizontalGradient(greetingBgColors))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(if (greeting.isNightVibes) Color(0xFFA5B4FC) else LowkeyLime)
-                                )
-                                Text(
-                                    text = greeting.eyebrow,
-                                    color = if (greeting.isNightVibes) Color(0xFFA5B4FC) else LowkeyLime,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.3.sp
-                                )
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = LowkeyLime,
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clickable { viewModel.openProfilePrompt() }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = profileInitial,
-                                        color = LowkeyOnAccent,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 13.sp
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = "${greeting.period}, ${state.displayProfileName} ${greeting.icon}",
-                            color = if (greeting.isNightVibes) Color(0xFFF4F5EF) else LowkeyText,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = greeting.subtitle,
-                            color = if (greeting.isNightVibes) Color(0xFFC5CBE6) else LowkeyMuted,
-                            fontSize = 12.sp
-                        )
-                        if (greeting.formattedDateTime.isNotBlank()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = LowkeyLime,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = "${greeting.formattedDateTime} · ${state.selectedLocation.label.uppercase()} · ${state.selectedEra.label.uppercase()}",
-                                color = if (greeting.isNightVibes) Color(0xFF9AA4D0) else LowkeyMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.7.sp
+                                text = profileInitial,
+                                color = LowkeyOnAccent,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp
                             )
                         }
                     }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = greeting.eyebrow,
+                            color = LowkeyMuted,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.1.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${greeting.period}, ${state.displayProfileName}",
+                            color = LowkeyText,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = metaLine,
+                            color = accentColor,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = LowkeySurface,
+                        border = BorderStroke(1.dp, LowkeyLine),
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = greetingIcon,
+                                contentDescription = greeting.period,
+                                tint = accentColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowRight,
+                        contentDescription = "Edit profile",
+                        tint = LowkeyMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
@@ -1306,7 +1363,7 @@ private fun SettingsTab(
     val profileInitial = state.displayProfileName.firstOrNull()?.uppercaseChar()?.toString() ?: "J"
 
     var shieldExpanded by remember { mutableStateOf(false) }
-    var updatesExpanded by remember { mutableStateOf(true) }
+    var updatesExpanded by remember { mutableStateOf(false) }
     var appearanceExpanded by remember { mutableStateOf(false) }
     var profileExpanded by remember { mutableStateOf(false) }
     var regionExpanded by remember { mutableStateOf(false) }
@@ -1337,11 +1394,274 @@ private fun SettingsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            WebPageHeading(
-                eyebrow = "YOUR LISTENING, YOUR CHOICE",
-                title = "Settings",
-                subtitle = "Choose how you want to listen and manage your app preferences."
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    WebPageHeading(
+                        eyebrow = "YOUR LISTENING, YOUR CHOICE",
+                        title = "Settings",
+                        subtitle = "Choose how you want to listen and manage your app preferences."
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = { viewModel.openAppTutorial(0) },
+                    border = BorderStroke(1.dp, LowkeyLime.copy(alpha = 0.55f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "App Guide",
+                        color = LowkeyLime,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        item {
+            WebSettingsAccordionCard(
+                eyebrow = "YOUR PROFILE",
+                title = "Username & Greeting",
+                statusText = "Signed in as ${state.displayProfileName}",
+                leadingBadge = {
+                    Surface(shape = CircleShape, color = LowkeyLime, modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(profileInitial, color = LowkeyOnAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                        }
+                    }
+                },
+                expanded = profileExpanded,
+                onToggleExpand = { profileExpanded = !profileExpanded }
+            ) {
+                OutlinedTextField(
+                    value = profileInput,
+                    onValueChange = { if (it.length <= 32) profileInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Display name") },
+                    placeholder = { Text("Enter your name (e.g. Alex)") },
+                    singleLine = true
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { viewModel.saveProfileName(profileInput) },
+                        enabled = profileInput.trim().isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = LowkeyOnAccent)
+                    ) {
+                        Text("Save name", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.openAppTutorial(0) },
+                        border = BorderStroke(1.dp, LowkeyLine)
+                    ) {
+                        Text("Replay Tutorial", color = LowkeyIce, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                Text(
+                    text = "Phone clock greetings: 4:00 AM–11:59 AM Good Morning · 12:00 PM–4:00 PM Good Afternoon · 4:00 PM–9:59 PM Good Evening · 10:00 PM–4:00 AM Night Vibes.",
+                    color = LowkeyMuted,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        item {
+            WebSettingsAccordionCard(
+                eyebrow = "",
+                title = "Lowkey Shield",
+                statusText = if (state.shieldConfig.shieldsEnabled) {
+                    "Active · ${state.shieldConfig.activeLayerCount}/5 layers · ${state.blockedTrackerCount} blocked this session"
+                } else {
+                    "Shields OFF · YouTube runs unfiltered"
+                },
+                leadingBadge = {
+                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Shield, contentDescription = null, tint = if (state.shieldConfig.shieldsEnabled) LowkeyLime else LowkeyMuted, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                expanded = shieldExpanded,
+                onToggleExpand = { shieldExpanded = !shieldExpanded },
+                trailingAction = {
+                    Switch(
+                        checked = state.shieldConfig.shieldsEnabled,
+                        onCheckedChange = { viewModel.toggleKnownTrackerBlocking() }
+                    )
+                }
+            ) {
+                Text(
+                    text = "Integrates WebView request interception (uBlock host/endpoint filters), YouTube player JSON ad-pruning & auto-skip scriptlets, CSS element hiding, and nocookie isolation.",
+                    color = LowkeyMuted,
+                    fontSize = 11.sp
+                )
+                if (state.shieldConfig.shieldsEnabled) {
+                    ShieldLayerRow(
+                        title = "Ad & Tracker Host Blocker (uBlock)",
+                        subtitle = "Blocks doubleclick, googlesyndication, /pagead/, /api/stats/ads & ad streams",
+                        checked = state.shieldConfig.blockTrackersAndAds,
+                        onToggle = { viewModel.toggleShieldAds() }
+                    )
+                    ShieldLayerRow(
+                        title = "YouTube Ad Scriptlets & Auto-Skip",
+                        subtitle = "Strips adPlacements/playerAds JSON & skips pre/mid-roll overlays",
+                        checked = state.shieldConfig.youtubeScriptletsEnabled,
+                        onToggle = { viewModel.toggleShieldYouTubeScriptlets() }
+                    )
+                    ShieldLayerRow(
+                        title = "Cosmetic Element Hiding",
+                        subtitle = "Hides banner promos, companion ad slots & overlay containers",
+                        checked = state.shieldConfig.cosmeticFilteringEnabled,
+                        onToggle = { viewModel.toggleShieldCosmeticHiding() }
+                    )
+                    ShieldLayerRow(
+                        title = "Privacy Embed & Cookie Shield",
+                        subtitle = "Uses youtube-nocookie.com and disables third-party tracking cookies",
+                        checked = state.shieldConfig.blockThirdPartyCookies,
+                        onToggle = { viewModel.toggleShieldThirdPartyCookies() }
+                    )
+                    ShieldLayerRow(
+                        title = "SponsorBlock Non-Music & Intro Skip",
+                        subtitle = "Skips spoken non-music skits, intros & promos smoothly via k-anonymous lookup",
+                        checked = state.shieldConfig.skipSponsorSegments,
+                        onToggle = { viewModel.toggleShieldSponsorSkip() }
+                    )
+                    if (state.blockedTrackerCount > 0) {
+                        TextButton(onClick = { viewModel.resetShieldBlockedCount() }) {
+                            Text("Reset session counter", color = LowkeyIce)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            WebSettingsAccordionCard(
+                eyebrow = "APP PREFERENCE",
+                title = "Appearance",
+                statusText = activeThemeLabel,
+                leadingBadge = {
+                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Palette, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                expanded = appearanceExpanded,
+                onToggleExpand = { appearanceExpanded = !appearanceExpanded }
+            ) {
+                Text(
+                    text = "Choose a dark or light color palette matched to Lowkey web.",
+                    color = LowkeyMuted,
+                    fontSize = 12.sp
+                )
+                AppearanceSwatchGrid(
+                    selectedThemeId = state.appearanceThemeId,
+                    onSelectTheme = { viewModel.updateAppearanceTheme(it) }
+                )
+            }
+        }
+
+        item {
+            WebSettingsAccordionCard(
+                eyebrow = "LOCATION & TASTE",
+                title = "Region & Audio Preferences",
+                statusText = "${state.selectedLocation.label} · ${state.selectedEra.label}",
+                leadingBadge = {
+                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Public, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                expanded = regionExpanded,
+                onToggleExpand = { regionExpanded = !regionExpanded }
+            ) {
+                Text("LOCATION", color = LowkeyMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RegionCatalog.presets.forEach { preset ->
+                        FilterChip(
+                            selected = preset.id == state.selectedLocation.id,
+                            onClick = { viewModel.updateRegion(preset.id) },
+                            label = { Text(preset.label) }
+                        )
+                    }
+                }
+                if (state.selectedLocation.styles.isNotEmpty()) {
+                    Text("REGIONAL STYLES", color = LowkeyMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.selectedLocation.styles.forEach { style ->
+                            FilterChip(
+                                selected = state.selectedStyles.contains(style),
+                                onClick = { viewModel.toggleRegionalStyle(style) },
+                                label = { Text(style) }
+                            )
+                        }
+                    }
+                }
+                Text("MUSIC ERA", color = LowkeyMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EraStyle.entries.forEach { era ->
+                        FilterChip(
+                            selected = era == state.selectedEra,
+                            onClick = { viewModel.updateEra(era) },
+                            label = { Text(era.label) }
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            WebSettingsAccordionCard(
+                eyebrow = "FREE & OPEN SOURCE",
+                title = "Open-Source Search Platforms",
+                statusText = "${state.enabledPlatformIds.size} / ${SearchPlatformId.entries.size} active",
+                leadingBadge = {
+                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Tune, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                expanded = platformsExpanded,
+                onToggleExpand = { platformsExpanded = !platformsExpanded },
+                trailingAction = if (state.enabledPlatformIds.size < SearchPlatformId.entries.size) {
+                    {
+                        TextButton(onClick = { viewModel.enableAllPlatforms() }) {
+                            Text("Enable all", color = LowkeyLime, fontSize = 12.sp)
+                        }
+                    }
+                } else null
+            ) {
+                SearchPlatformId.entries.forEach { platform ->
+                    val enabled = platform.id in state.enabledPlatformIds
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = LowkeySurface,
+                        border = BorderStroke(1.dp, if (enabled) LowkeyLime.copy(alpha = 0.45f) else LowkeyLine)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(platform.label, color = LowkeyText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                Text(platform.description, color = LowkeyMuted, fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = enabled,
+                                onCheckedChange = { viewModel.togglePlatformEnabled(platform.id) }
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         item {
@@ -1535,234 +1855,6 @@ private fun SettingsTab(
 
         item {
             WebSettingsAccordionCard(
-                eyebrow = "AD & TRACKER PROTECTION",
-                title = "Lowkey Shield (Brave + uBlock)",
-                statusText = if (state.shieldConfig.shieldsEnabled) {
-                    "Active · ${state.shieldConfig.activeLayerCount}/4 layers · ${state.blockedTrackerCount} blocked this session"
-                } else {
-                    "Shields OFF · YouTube runs unfiltered"
-                },
-                leadingBadge = {
-                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Shield, contentDescription = null, tint = if (state.shieldConfig.shieldsEnabled) LowkeyLime else LowkeyMuted, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                },
-                expanded = shieldExpanded,
-                onToggleExpand = { shieldExpanded = !shieldExpanded },
-                trailingAction = {
-                    Switch(
-                        checked = state.shieldConfig.shieldsEnabled,
-                        onCheckedChange = { viewModel.toggleKnownTrackerBlocking() }
-                    )
-                }
-            ) {
-                Text(
-                    text = "Integrates WebView request interception (uBlock host/endpoint filters), YouTube player JSON ad-pruning & auto-skip scriptlets, CSS element hiding, and nocookie isolation.",
-                    color = LowkeyMuted,
-                    fontSize = 11.sp
-                )
-                if (state.shieldConfig.shieldsEnabled) {
-                    ShieldLayerRow(
-                        title = "Ad & Tracker Host Blocker (uBlock)",
-                        subtitle = "Blocks doubleclick, googlesyndication, /pagead/, /api/stats/ads & ad streams",
-                        checked = state.shieldConfig.blockTrackersAndAds,
-                        onToggle = { viewModel.toggleShieldAds() }
-                    )
-                    ShieldLayerRow(
-                        title = "YouTube Ad Scriptlets & Auto-Skip",
-                        subtitle = "Strips adPlacements/playerAds JSON & skips pre/mid-roll overlays",
-                        checked = state.shieldConfig.youtubeScriptletsEnabled,
-                        onToggle = { viewModel.toggleShieldYouTubeScriptlets() }
-                    )
-                    ShieldLayerRow(
-                        title = "Cosmetic Element Hiding",
-                        subtitle = "Hides banner promos, companion ad slots & overlay containers",
-                        checked = state.shieldConfig.cosmeticFilteringEnabled,
-                        onToggle = { viewModel.toggleShieldCosmeticHiding() }
-                    )
-                    ShieldLayerRow(
-                        title = "Privacy Embed & Cookie Shield",
-                        subtitle = "Uses youtube-nocookie.com and disables third-party tracking cookies",
-                        checked = state.shieldConfig.blockThirdPartyCookies,
-                        onToggle = { viewModel.toggleShieldThirdPartyCookies() }
-                    )
-                    if (state.blockedTrackerCount > 0) {
-                        TextButton(onClick = { viewModel.resetShieldBlockedCount() }) {
-                            Text("Reset session counter", color = LowkeyIce)
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            WebSettingsAccordionCard(
-                eyebrow = "APP PREFERENCE",
-                title = "Appearance",
-                statusText = activeThemeLabel,
-                leadingBadge = {
-                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Palette, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                },
-                expanded = appearanceExpanded,
-                onToggleExpand = { appearanceExpanded = !appearanceExpanded }
-            ) {
-                Text(
-                    text = "Choose a dark or light color palette matched to Lowkey web.",
-                    color = LowkeyMuted,
-                    fontSize = 12.sp
-                )
-                AppearanceSwatchGrid(
-                    selectedThemeId = state.appearanceThemeId,
-                    onSelectTheme = { viewModel.updateAppearanceTheme(it) }
-                )
-            }
-        }
-
-        item {
-            WebSettingsAccordionCard(
-                eyebrow = "YOUR PROFILE",
-                title = "Username & Greeting",
-                statusText = "Signed in as ${state.displayProfileName}",
-                leadingBadge = {
-                    Surface(shape = CircleShape, color = LowkeyLime, modifier = Modifier.size(36.dp)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(profileInitial, color = LowkeyOnAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                        }
-                    }
-                },
-                expanded = profileExpanded,
-                onToggleExpand = { profileExpanded = !profileExpanded }
-            ) {
-                OutlinedTextField(
-                    value = profileInput,
-                    onValueChange = { if (it.length <= 32) profileInput = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Display name") },
-                    placeholder = { Text("Enter your name (e.g. Alex)") },
-                    singleLine = true
-                )
-                Button(
-                    onClick = { viewModel.saveProfileName(profileInput) },
-                    enabled = profileInput.trim().isNotEmpty(),
-                    colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = LowkeyOnAccent)
-                ) {
-                    Text("Save name", fontWeight = FontWeight.Bold)
-                }
-                Text(
-                    text = "Phone clock greetings: 4:00 AM–11:59 AM Good Morning · 12:00 PM–4:00 PM Good Afternoon · 4:00 PM–9:59 PM Good Evening · 10:00 PM–4:00 AM Night Vibes.",
-                    color = LowkeyMuted,
-                    fontSize = 11.sp
-                )
-            }
-        }
-
-        item {
-            WebSettingsAccordionCard(
-                eyebrow = "LOCATION & TASTE",
-                title = "Region & Audio Preferences",
-                statusText = "${state.selectedLocation.label} · ${state.selectedEra.label}",
-                leadingBadge = {
-                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Public, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                },
-                expanded = regionExpanded,
-                onToggleExpand = { regionExpanded = !regionExpanded }
-            ) {
-                Text("LOCATION", color = LowkeyMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RegionCatalog.presets.forEach { preset ->
-                        FilterChip(
-                            selected = preset.id == state.selectedLocation.id,
-                            onClick = { viewModel.updateRegion(preset.id) },
-                            label = { Text(preset.label) }
-                        )
-                    }
-                }
-                if (state.selectedLocation.styles.isNotEmpty()) {
-                    Text("REGIONAL STYLES", color = LowkeyMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        state.selectedLocation.styles.forEach { style ->
-                            FilterChip(
-                                selected = state.selectedStyles.contains(style),
-                                onClick = { viewModel.toggleRegionalStyle(style) },
-                                label = { Text(style) }
-                            )
-                        }
-                    }
-                }
-                Text("MUSIC ERA", color = LowkeyMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EraStyle.entries.forEach { era ->
-                        FilterChip(
-                            selected = era == state.selectedEra,
-                            onClick = { viewModel.updateEra(era) },
-                            label = { Text(era.label) }
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            WebSettingsAccordionCard(
-                eyebrow = "FREE & OPEN SOURCE",
-                title = "Open-Source Search Platforms",
-                statusText = "${state.enabledPlatformIds.size} / ${SearchPlatformId.entries.size} active",
-                leadingBadge = {
-                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Tune, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                },
-                expanded = platformsExpanded,
-                onToggleExpand = { platformsExpanded = !platformsExpanded },
-                trailingAction = if (state.enabledPlatformIds.size < SearchPlatformId.entries.size) {
-                    {
-                        TextButton(onClick = { viewModel.enableAllPlatforms() }) {
-                            Text("Enable all", color = LowkeyLime, fontSize = 12.sp)
-                        }
-                    }
-                } else null
-            ) {
-                SearchPlatformId.entries.forEach { platform ->
-                    val enabled = platform.id in state.enabledPlatformIds
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = LowkeySurface,
-                        border = BorderStroke(1.dp, if (enabled) LowkeyLime.copy(alpha = 0.45f) else LowkeyLine)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(platform.label, color = LowkeyText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(platform.description, color = LowkeyMuted, fontSize = 11.sp)
-                            }
-                            Switch(
-                                checked = enabled,
-                                onCheckedChange = { viewModel.togglePlatformEnabled(platform.id) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            WebSettingsAccordionCard(
                 eyebrow = "BACKGROUND & COMPANION",
                 title = "Notifications & PC Server (Optional)",
                 statusText = if (state.usePcServer) "PC server.py sync enabled" else "Standalone On-Phone Mode active",
@@ -1862,10 +1954,17 @@ private val YOUTUBE_DOCUMENT_START_ORIGINS = setOf(
     "https://youtube-nocookie.com"
 )
 
+private fun applyRendererImportance(webView: WebView) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+    }
+}
+
 private fun installDocumentStartShield(
     webView: WebView,
     shieldConfig: ShieldConfig,
     isEmulatorDevice: Boolean,
+    disableAv1Only: Boolean = false,
     previousHandler: ScriptHandler?,
     includeEmbedChromeMask: Boolean = false
 ): ScriptHandler? {
@@ -1874,7 +1973,10 @@ private fun installDocumentStartShield(
         return null
     }
     val chromeJs = if (includeEmbedChromeMask) LowkeyShieldEngine.buildEmbedChromeMaskScript() else ""
-    val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(isEmulatorDevice)
+    val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(
+        preferH264 = isEmulatorDevice,
+        disableAv1Only = disableAv1Only
+    )
     val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(shieldConfig)
     val combined = listOf(chromeJs, codecJs, shieldJs).filter { it.isNotBlank() }.joinToString("\n")
     if (combined.isBlank()) return null
@@ -1900,6 +2002,7 @@ private class NonInteractivePlayerWebView(context: Context) : WebView(context) {
 @Composable
 private fun UnifiedYouTubeWebViewStage(
     video: YouTubeItem,
+    nextPreloadVideo: YouTubeItem?,
     shieldConfig: ShieldConfig,
     initialVolume: Float,
     autoPlay: Boolean = true,
@@ -1914,7 +2017,13 @@ private fun UnifiedYouTubeWebViewStage(
     onEmbedRestricted: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val density = LocalDensity.current
+    val isLowRamDevice = remember(context) {
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+    }
+    val deckCount = if (isLowRamDevice) 1 else 2
+
     val latestConfig by rememberUpdatedState(shieldConfig)
     val latestVolume by rememberUpdatedState(initialVolume)
     val latestVideoEnabled by rememberUpdatedState(isVideoEnabled)
@@ -1922,9 +2031,13 @@ private fun UnifiedYouTubeWebViewStage(
     val latestOnProgress by rememberUpdatedState(onProgress)
     val latestOnEnded by rememberUpdatedState(onEnded)
     val latestOnEmbedRestricted by rememberUpdatedState(onEmbedRestricted)
-    var webViewRef by remember { mutableStateOf<NonInteractivePlayerWebView?>(null) }
-    var docStartScriptHandler by remember { mutableStateOf<ScriptHandler?>(null) }
-    var lastLoadedUrl by remember { mutableStateOf<String?>(null) }
+
+    val deckRefs = remember { arrayOfNulls<NonInteractivePlayerWebView>(2) }
+    val deckVideoIds = remember { arrayOfNulls<String>(2) }
+    val docHandlers = remember { arrayOfNulls<ScriptHandler>(2) }
+    var activeSlot by remember { mutableIntStateOf(0) }
+    val latestActiveSlot by rememberUpdatedState(activeSlot)
+    var mountedDeckSignal by remember { mutableIntStateOf(0) }
 
     val isEmulatorDevice = remember {
         Build.HARDWARE.contains("ranchu", ignoreCase = true) ||
@@ -1934,49 +2047,112 @@ private fun UnifiedYouTubeWebViewStage(
             Build.MODEL.contains("sdk_gphone", ignoreCase = true)
     }
 
-    LaunchedEffect(webViewRef, jsCommands) {
-        val wv = webViewRef ?: return@LaunchedEffect
+    LaunchedEffect(activeSlot, jsCommands, mountedDeckSignal) {
         jsCommands.collect { script ->
             if (!script.startsWith("__LOAD_URL__:")) {
-                wv.evaluateJavascript(script, null)
+                deckRefs[latestActiveSlot]?.evaluateJavascript(script, null)
             }
         }
     }
 
-    LaunchedEffect(webViewRef, shieldConfig) {
-        val wv = webViewRef ?: return@LaunchedEffect
-        CookieManager.getInstance().setAcceptThirdPartyCookies(
-            wv,
-            !shieldConfig.shieldsEnabled || !shieldConfig.blockThirdPartyCookies
-        )
-        docStartScriptHandler = installDocumentStartShield(
-            webView = wv,
-            shieldConfig = shieldConfig,
-            isEmulatorDevice = isEmulatorDevice,
-            previousHandler = docStartScriptHandler,
-            includeEmbedChromeMask = true
-        )
-        val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(shieldConfig)
-        if (shieldJs.isNotBlank()) {
-            wv.evaluateJavascript(shieldJs, null)
+    LaunchedEffect(shieldConfig, isVideoEnabled, mountedDeckSignal) {
+        for (slot in 0 until deckCount) {
+            val wv = deckRefs[slot] ?: continue
+            CookieManager.getInstance().setAcceptThirdPartyCookies(
+                wv,
+                !shieldConfig.shieldsEnabled || !shieldConfig.blockThirdPartyCookies
+            )
+            docHandlers[slot] = installDocumentStartShield(
+                webView = wv,
+                shieldConfig = shieldConfig,
+                isEmulatorDevice = isEmulatorDevice,
+                disableAv1Only = !isVideoEnabled,
+                previousHandler = docHandlers[slot],
+                includeEmbedChromeMask = true
+            )
+            val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(shieldConfig)
+            if (shieldJs.isNotBlank()) {
+                wv.evaluateJavascript(shieldJs, null)
+            }
         }
     }
 
-    LaunchedEffect(webViewRef, video.videoId) {
-        val wv = webViewRef ?: return@LaunchedEffect
-        val embedUrl = LowkeyShieldEngine.buildEmbedUrl(
-            videoId = video.videoId,
-            config = shieldConfig,
-            autoPlay = autoPlay,
-            startSeconds = startSeconds
-        )
-        if (embedUrl != lastLoadedUrl) {
-            lastLoadedUrl = embedUrl
-            wv.loadUrl(embedUrl, mapOf("Referer" to LowkeyShieldEngine.EMBED_REFERER))
+    // Active track assignment: zero-reload handoff when shadow deck already warmed the next song.
+    LaunchedEffect(video.videoId, mountedDeckSignal) {
+        var curSlot = activeSlot
+        var curWv = deckRefs[curSlot]
+        if (curWv == null) {
+            for (attempt in 0 until 25) {
+                delay(20L)
+                curWv = deckRefs[curSlot]
+                if (curWv != null) break
+            }
+        }
+        curWv ?: return@LaunchedEffect
+
+        if (deckVideoIds[curSlot] == video.videoId) {
+            return@LaunchedEffect
+        }
+
+        val otherSlot = 1 - curSlot
+        val prewarmedWv = if (deckCount > 1) deckRefs[otherSlot] else null
+        if (prewarmedWv != null && deckVideoIds[otherSlot] == video.videoId) {
+            // 0 ms track switch: mute/pause old slot, promote shadow slot with smooth fade-in.
+            curWv.evaluateJavascript(
+                "window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(true); window.__lowkeyControl && window.__lowkeyControl('pause');",
+                null
+            )
+            activeSlot = otherSlot
+            val seekJs = if (startSeconds > 0) "window.__lowkeyControl && window.__lowkeyControl('seek', $startSeconds);" else ""
+            val playCmd = if (autoPlay) "play" else "pause"
+            val promoteJs = """
+                $seekJs
+                window.__lowkeySetAudioOnly && window.__lowkeySetAudioOnly(${!latestVideoEnabled});
+                window.__lowkeyControl && window.__lowkeyControl('volume', $latestVolume);
+                window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(${!autoPlay});
+                window.__lowkeyControl && window.__lowkeyControl('$playCmd');
+            """.trimIndent()
+            prewarmedWv.evaluateJavascript(promoteJs, null)
+        } else {
+            deckVideoIds[curSlot] = video.videoId
+            curWv.evaluateJavascript(
+                "window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(false);",
+                null
+            )
+            val embedUrl = LowkeyShieldEngine.buildEmbedUrl(
+                videoId = video.videoId,
+                config = latestConfig,
+                autoPlay = autoPlay,
+                startSeconds = startSeconds
+            )
+            curWv.loadUrl(embedUrl, mapOf("Referer" to LowkeyShieldEngine.EMBED_REFERER))
         }
     }
 
-    val stageModifier = if (!isVideoEnabled) {
+    // Shadow pre-warming: silently warms next queued YouTube track after active playback settles.
+    LaunchedEffect(activeSlot, video.videoId, nextPreloadVideo?.videoId, mountedDeckSignal) {
+        if (deckCount < 2) return@LaunchedEffect
+        val targetNext = nextPreloadVideo ?: return@LaunchedEffect
+        if (targetNext.videoId == video.videoId) return@LaunchedEffect
+        delay(3_000L)
+        val shadowSlot = 1 - activeSlot
+        val shadowWv = deckRefs[shadowSlot] ?: return@LaunchedEffect
+        if (deckVideoIds[shadowSlot] == targetNext.videoId) return@LaunchedEffect
+        deckVideoIds[shadowSlot] = targetNext.videoId
+        val warmUrl = LowkeyShieldEngine.buildEmbedUrl(
+            videoId = targetNext.videoId,
+            config = latestConfig,
+            autoPlay = false,
+            startSeconds = 0
+        )
+        shadowWv.evaluateJavascript(
+            "window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(true);",
+            null
+        )
+        shadowWv.loadUrl(warmUrl, mapOf("Referer" to LowkeyShieldEngine.EMBED_REFERER))
+    }
+
+    val activeStageModifier = if (!isVideoEnabled) {
         modifier
             .size(1.dp)
             .alpha(0.01f)
@@ -1996,157 +2172,187 @@ private fun UnifiedYouTubeWebViewStage(
         modifier.size(0.dp)
     }
 
-    LaunchedEffect(webViewRef, isExpanded, isVideoEnabled, dockedBounds) {
-        webViewRef?.requestLayout()
+    LaunchedEffect(activeSlot, isExpanded, isVideoEnabled, dockedBounds) {
+        deckRefs[activeSlot]?.requestLayout()
     }
 
-    Box(modifier = stageModifier) {
-        AndroidView(
-            modifier = Modifier.fillMaxSize(),
-            factory = { ctx ->
-                NonInteractivePlayerWebView(ctx).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                    isFocusable = false
-                    isFocusableInTouchMode = false
-                    isClickable = false
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    settings.javaScriptEnabled = true
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    settings.domStorageEnabled = true
-                    settings.useWideViewPort = true
-                    settings.loadWithOverviewMode = true
-                    var lastProgressLogMs = 0L
-                    addJavascriptInterface(
-                        object {
-                            @JavascriptInterface
-                            fun onProgress(
-                                currentSec: Double,
-                                durationSec: Double,
-                                playing: Boolean,
-                                videoWidth: Int,
-                                videoHeight: Int,
-                                rectW: Int,
-                                rectH: Int
-                            ) {
-                                val now = System.currentTimeMillis()
-                                if (now - lastProgressLogMs >= 2500L) {
-                                    lastProgressLogMs = now
-                                    Log.d(
-                                        "LowkeyYT",
-                                        "pos=${currentSec.toInt()}s/${durationSec.toInt()}s playing=$playing video=${videoWidth}x${videoHeight} rect=${rectW}x${rectH} hw=$isHardwareAccelerated"
-                                    )
-                                }
-                                post {
-                                    latestOnProgress(
-                                        (currentSec * 1000.0).toLong(),
-                                        (durationSec * 1000.0).toLong(),
-                                        playing
-                                    )
-                                }
-                            }
-
-                            @JavascriptInterface
-                            fun onEnded() {
-                                post { latestOnEnded() }
-                            }
-
-                            @JavascriptInterface
-                            fun onEmbedRestricted() {
-                                post { latestOnEmbedRestricted() }
-                            }
-                        },
-                        "LowkeyBridge"
-                    )
-                    CookieManager.getInstance().setAcceptThirdPartyCookies(
-                        this,
-                        !latestConfig.shieldsEnabled || !latestConfig.blockThirdPartyCookies
-                    )
-                    webChromeClient = object : WebChromeClient() {
-                        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                            val msg = consoleMessage?.message().orEmpty()
-                            if (msg.contains("error", ignoreCase = true) || msg.contains("lowkey", ignoreCase = true)) {
-                                Log.d("LowkeyYT", "JS: $msg")
-                            }
-                            return super.onConsoleMessage(consoleMessage)
-                        }
-                    }
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldInterceptRequest(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): WebResourceResponse? {
-                            val verdict = LowkeyShieldEngine.shouldBlockRequest(
-                                request?.url?.toString(),
-                                latestConfig
-                            )
-                            if (verdict.blocked) {
-                                latestOnBlocked()
-                                return LowkeyShieldEngine.buildEmptyInterceptResponse(verdict)
-                            }
-                            return super.shouldInterceptRequest(view, request)
-                        }
-
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): Boolean {
-                            val url = request?.url?.toString().orEmpty()
-                            return !(url.contains("/embed/") && (url.contains("youtube.com") || url.contains("youtube-nocookie.com")))
-                        }
-
-                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                            super.onPageStarted(view, url, favicon)
-                            val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(isEmulatorDevice)
-                            if (codecJs.isNotBlank()) view?.evaluateJavascript(codecJs, null)
-                            val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(latestConfig)
-                            if (shieldJs.isNotBlank()) view?.evaluateJavascript(shieldJs, null)
-                            view?.evaluateJavascript(
-                                LowkeyShieldEngine.buildChromeFreePlayerBridgeScript(
-                                    initialVolume = latestVolume,
-                                    audioOnlyMode = !latestVideoEnabled
-                                ),
-                                null
-                            )
-                        }
-
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(isEmulatorDevice)
-                            if (codecJs.isNotBlank()) view?.evaluateJavascript(codecJs, null)
-                            val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(latestConfig)
-                            if (shieldJs.isNotBlank()) view?.evaluateJavascript(shieldJs, null)
-                            view?.evaluateJavascript(
-                                LowkeyShieldEngine.buildChromeFreePlayerBridgeScript(
-                                    initialVolume = latestVolume,
-                                    audioOnlyMode = !latestVideoEnabled
-                                ),
-                                null
-                            )
-                        }
-                    }
-                    docStartScriptHandler = installDocumentStartShield(
-                        webView = this,
-                        shieldConfig = latestConfig,
-                        isEmulatorDevice = isEmulatorDevice,
-                        previousHandler = docStartScriptHandler,
-                        includeEmbedChromeMask = true
-                    )
-                    webViewRef = this
-                }
-            },
-            onRelease = { wv ->
-                runCatching { docStartScriptHandler?.remove() }
-                docStartScriptHandler = null
-                (wv as? NonInteractivePlayerWebView)?.keepAliveInBackground = false
-                wv.stopLoading()
-                wv.loadUrl("about:blank")
-                wv.destroy()
+    for (slot in 0 until deckCount) {
+        key(slot) {
+            val isSlotActive = slot == activeSlot
+            val slotModifier = if (isSlotActive) {
+                activeStageModifier
+            } else {
+                Modifier
+                    .size(1.dp)
+                    .alpha(0f)
             }
-        )
+            Box(modifier = slotModifier) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { ctx ->
+                        NonInteractivePlayerWebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            applyRendererImportance(this)
+                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                            isFocusable = false
+                            isFocusableInTouchMode = false
+                            isClickable = false
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            settings.javaScriptEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.domStorageEnabled = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            var lastProgressLogMs = 0L
+                            addJavascriptInterface(
+                                object {
+                                    @JavascriptInterface
+                                    fun onProgress(
+                                        currentSec: Double,
+                                        durationSec: Double,
+                                        playing: Boolean,
+                                        videoWidth: Int,
+                                        videoHeight: Int,
+                                        rectW: Int,
+                                        rectH: Int
+                                    ) {
+                                        if (slot != latestActiveSlot) return
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastProgressLogMs >= 2500L) {
+                                            lastProgressLogMs = now
+                                            Log.d(
+                                                "LowkeyYT",
+                                                "pos=${currentSec.toInt()}s/${durationSec.toInt()}s playing=$playing video=${videoWidth}x${videoHeight} rect=${rectW}x${rectH} hw=$isHardwareAccelerated deck=$slot"
+                                            )
+                                        }
+                                        post {
+                                            latestOnProgress(
+                                                (currentSec * 1000.0).toLong(),
+                                                (durationSec * 1000.0).toLong(),
+                                                playing
+                                            )
+                                        }
+                                    }
+
+                                    @JavascriptInterface
+                                    fun onEnded() {
+                                        if (slot != latestActiveSlot) return
+                                        post { latestOnEnded() }
+                                    }
+
+                                    @JavascriptInterface
+                                    fun onEmbedRestricted() {
+                                        if (slot != latestActiveSlot) return
+                                        post { latestOnEmbedRestricted() }
+                                    }
+                                },
+                                "LowkeyBridge"
+                            )
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(
+                                this,
+                                !latestConfig.shieldsEnabled || !latestConfig.blockThirdPartyCookies
+                            )
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                    val msg = consoleMessage?.message().orEmpty()
+                                    if (msg.contains("error", ignoreCase = true) || msg.contains("lowkey", ignoreCase = true)) {
+                                        Log.d("LowkeyYT", "JS[$slot]: $msg")
+                                    }
+                                    return super.onConsoleMessage(consoleMessage)
+                                }
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): WebResourceResponse? {
+                                    val verdict = LowkeyShieldEngine.shouldBlockRequest(
+                                        request?.url?.toString(),
+                                        latestConfig
+                                    )
+                                    if (verdict.blocked) {
+                                        latestOnBlocked()
+                                        return LowkeyShieldEngine.buildEmptyInterceptResponse(verdict)
+                                    }
+                                    return super.shouldInterceptRequest(view, request)
+                                }
+
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    val url = request?.url?.toString().orEmpty()
+                                    return !(url.contains("/embed/") && (url.contains("youtube.com") || url.contains("youtube-nocookie.com")))
+                                }
+
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    val isShadow = slot != latestActiveSlot
+                                    val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(
+                                        preferH264 = isEmulatorDevice,
+                                        disableAv1Only = !latestVideoEnabled
+                                    )
+                                    if (codecJs.isNotBlank()) view?.evaluateJavascript(codecJs, null)
+                                    val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(latestConfig)
+                                    if (shieldJs.isNotBlank()) view?.evaluateJavascript(shieldJs, null)
+                                    view?.evaluateJavascript(
+                                        LowkeyShieldEngine.buildChromeFreePlayerBridgeScript(
+                                            initialVolume = latestVolume,
+                                            startPaused = isShadow,
+                                            audioOnlyMode = !latestVideoEnabled
+                                        ),
+                                        null
+                                    )
+                                }
+
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    super.onPageFinished(view, url)
+                                    val isShadow = slot != latestActiveSlot
+                                    val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(
+                                        preferH264 = isEmulatorDevice,
+                                        disableAv1Only = !latestVideoEnabled
+                                    )
+                                    if (codecJs.isNotBlank()) view?.evaluateJavascript(codecJs, null)
+                                    val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(latestConfig)
+                                    if (shieldJs.isNotBlank()) view?.evaluateJavascript(shieldJs, null)
+                                    view?.evaluateJavascript(
+                                        LowkeyShieldEngine.buildChromeFreePlayerBridgeScript(
+                                            initialVolume = latestVolume,
+                                            startPaused = isShadow,
+                                            audioOnlyMode = !latestVideoEnabled
+                                        ),
+                                        null
+                                    )
+                                }
+                            }
+                            docHandlers[slot] = installDocumentStartShield(
+                                webView = this,
+                                shieldConfig = latestConfig,
+                                isEmulatorDevice = isEmulatorDevice,
+                                disableAv1Only = !latestVideoEnabled,
+                                previousHandler = docHandlers[slot],
+                                includeEmbedChromeMask = true
+                            )
+                            deckRefs[slot] = this
+                            mountedDeckSignal += 1
+                        }
+                    },
+                    onRelease = { wv ->
+                        runCatching { docHandlers[slot]?.remove() }
+                        docHandlers[slot] = null
+                        deckRefs[slot] = null
+                        deckVideoIds[slot] = null
+                        (wv as? NonInteractivePlayerWebView)?.keepAliveInBackground = false
+                        wv.stopLoading()
+                        wv.loadUrl("about:blank")
+                        wv.destroy()
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -2389,6 +2595,7 @@ private fun LowkeyShieldBrowserOverlay(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
+                            applyRendererImportance(this)
                             setLayerType(View.LAYER_TYPE_HARDWARE, null)
                             isFocusable = true
                             isFocusableInTouchMode = true

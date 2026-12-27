@@ -54,14 +54,14 @@ jobs:
       - name: Run JavaScript tests
         run: node --test tests/test_web_modules.mjs
 
-      - name: Build Android debug APK
-        run: bash android/gradlew -p android assembleDebug
+      - name: Build Android APK
+        run: bash android/gradlew -p android testDebugUnitTest assembleDebug
 
-      - name: Upload Android debug APK
+      - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: lowkey-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: lowkey-android-apk
+          path: android/app/build/outputs/apk/debug/lowkey-v*.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -72,10 +72,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download Android debug APK
+      - name: Download Android APK
         uses: actions/download-artifact@v4
         with:
-          name: lowkey-debug-apk
+          name: lowkey-android-apk
           path: release-assets
 
       - name: Publish GitHub release
@@ -86,10 +86,10 @@ jobs:
           tag_name: ${{ github.ref_name }}
           target_commitish: main
           body: |
-            Install the attached `app-debug.apk` on an Android device, or use **Settings → App Updates (GitHub)** inside Lowkey to fetch updates directly.
+            Install the attached `lowkey-${{ github.ref_name }}.apk` on an Android device, or use **Settings → App Updates (GitHub)** inside Lowkey to fetch updates directly.
           draft: true
           prerelease: false
-          files: release-assets/app-debug.apk
+          files: release-assets/lowkey-v*.apk
 
       - name: Publish release after uploading APK
         uses: actions/github-script@v7

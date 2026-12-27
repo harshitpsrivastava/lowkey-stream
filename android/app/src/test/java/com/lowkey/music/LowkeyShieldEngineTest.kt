@@ -9,7 +9,7 @@ import org.junit.Test
 class LowkeyShieldEngineTest {
 
     @Test
-    fun shieldScriptIncludesDocumentStartTrapsAndZeroFrameAdMask() {
+    fun shieldScriptUsesEventDrivenHooksAndSmoothVolumeRamps() {
         val js = LowkeyShieldEngine.buildShieldInjectionScript(ShieldConfig())
         assertTrue(js.contains("ytInitialPlayerResponse"))
         assertTrue(js.contains("ytcfg"))
@@ -20,13 +20,15 @@ class LowkeyShieldEngineTest {
         assertTrue(js.contains("lowkey-shield-ad-mask"))
         assertTrue(js.contains("ad-showing video.html5-main-video"))
         assertTrue(js.contains("__lowkeyAdActive"))
+        assertTrue(js.contains("__lowkeyRampVolume"))
+        assertTrue(js.contains("__lowkeyAdEventsBound"))
         assertFalse(js.contains("Date.now() + 180"))
+        assertFalse(js.contains("setInterval(neutraliseAds, 80)"))
         assertTrue(js.contains("attributeFilter: ['class']"))
-        assertTrue(js.contains("setInterval(neutraliseAds, 80)"))
     }
 
     @Test
-    fun bridgeScriptSuppressesProgressDuringAdAndSmoothsTransitions() {
+    fun bridgeScriptIncludesPrewarmingDuckingSponsorSkipAndSoftRamp() {
         val bridgeJs = LowkeyShieldEngine.buildChromeFreePlayerBridgeScript(
             initialVolume = 0.85f,
             startPaused = false,
@@ -37,18 +39,44 @@ class LowkeyShieldEngineTest {
         assertTrue(bridgeJs.contains("__lowkeyLastPlayingAt"))
         assertTrue(bridgeJs.contains("isBufferingOrPlaying"))
         assertTrue(bridgeJs.contains("__lowkeyWasAudioOnly"))
+        assertTrue(bridgeJs.contains("__lowkeySetPrewarming"))
+        assertTrue(bridgeJs.contains("__lowkeySetDuckFactor"))
+        assertTrue(bridgeJs.contains("__lowkeySetSkipSegments"))
+        assertTrue(bridgeJs.contains("__lowkeyRamping"))
+        assertTrue(bridgeJs.contains("__lowkeyFadeInDone"))
+
+        val av1OnlyJs = LowkeyShieldEngine.buildCodecPreferenceScript(
+            preferH264 = false,
+            disableAv1Only = true
+        )
+        assertTrue(av1OnlyJs.contains("av01"))
+        assertFalse(av1OnlyJs.contains("vp09"))
 
         val maskJs = LowkeyShieldEngine.buildEmbedChromeMaskScript()
         assertTrue(maskJs.contains("lowkey-chrome-hide"))
         assertTrue(maskJs.contains(".html5-video-player > :not(.html5-video-container)"))
+        assertTrue(maskJs.contains("#player-controls"))
+        assertTrue(maskJs.contains("#player-control-overlay"))
     }
 
     @Test
-    fun blocksAdStreamsAndAllowsRegularVideoPlayback() {
+    fun blocksAdStreamsAndAdQoeBeaconsButAllowsRegularPlayback() {
         val cfg = ShieldConfig()
         assertTrue(
             LowkeyShieldEngine.shouldBlockRequest(
                 "https://www.youtube.com/youtubei/v1/player/ad_break?key=123",
+                cfg
+            ).blocked
+        )
+        assertTrue(
+            LowkeyShieldEngine.shouldBlockRequest(
+                "https://www.youtube.com/api/stats/qoe?adformat=2_2_1&cpn=abc",
+                cfg
+            ).blocked
+        )
+        assertFalse(
+            LowkeyShieldEngine.shouldBlockRequest(
+                "https://www.youtube.com/api/stats/qoe?event=streamingstats&cpn=abc",
                 cfg
             ).blocked
         )

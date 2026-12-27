@@ -619,3 +619,100 @@ object GreetingSchedule {
         }
     }
 }
+
+enum class TutorialDestination(val badgeLabel: String) {
+    HOME("HOME"),
+    SEARCH("SEARCH"),
+    DISCOVER("DISCOVER"),
+    LIBRARY("LIBRARY"),
+    LOCAL("LOCAL"),
+    PLAYER("PLAYER & GESTURES"),
+    SETTINGS("SETTINGS & SHIELD")
+}
+
+data class AppTutorialStep(
+    val id: String,
+    val destination: TutorialDestination,
+    val title: String,
+    val subtitle: String,
+    val highlights: List<String>
+)
+
+object AppTutorialCatalog {
+    val steps: List<AppTutorialStep> = listOf(
+        AppTutorialStep(
+            id = "home",
+            destination = TutorialDestination.HOME,
+            title = "Welcome to Lowkey",
+            subtitle = "Your ad-light music player combining YouTube & open-audio catalogs.",
+            highlights = listOf(
+                "Time-aware greeting & playlists tailored to your region and era.",
+                "For Your Searches builds a single-song playlist automatically from what you search.",
+                "Long-press any playlist card anytime to reveal the quick delete (×) option."
+            )
+        ),
+        AppTutorialStep(
+            id = "search",
+            destination = TutorialDestination.SEARCH,
+            title = "Unified Multi-Source Search",
+            subtitle = "Find full tracks across YouTube and 8 open-audio sources in one list.",
+            highlights = listOf(
+                "Use the platform dropdown to switch between All, YouTube, Spotube, Audius, Archive, Open Radio, Podcasts, MusicBrainz, Catalog, or Local.",
+                "Keep Restriction-free ON for uninterrupted in-player streaming, or turn it OFF to open blocked tracks in Shield Browser.",
+                "Tracks labeled / 30-second preview play 30s samples; toggle 30s preview anytime."
+            )
+        ),
+        AppTutorialStep(
+            id = "discover",
+            destination = TutorialDestination.DISCOVER,
+            title = "Discover by Region & Era",
+            subtitle = "Browse mixes scoped to your selected music culture and decade.",
+            highlights = listOf(
+                "Switch between 90s, 2000s Nostalgia, and Latest Modern eras effortlessly.",
+                "Tap Refresh on Home or pick any mix card to queue full single-song playlists with artwork collages."
+            )
+        ),
+        AppTutorialStep(
+            id = "library",
+            destination = TutorialDestination.LIBRARY,
+            title = "Library & Custom Mixes",
+            subtitle = "Create personal mood playlists with live 2×2 artwork collages.",
+            highlights = listOf(
+                "Tap + New Playlist to create custom mixes by mood or artist query.",
+                "Add direct HTTPS artist audio links to stream cleanly inside the shared queue."
+            )
+        ),
+        AppTutorialStep(
+            id = "local",
+            destination = TutorialDestination.LOCAL,
+            title = "Local & Offline Playback",
+            subtitle = "Keep favorites ready even when you are offline.",
+            highlights = listOf(
+                "Download eligible open-audio tracks directly into Local for offline listening.",
+                "Pick audio files from your phone storage and mix them into any play queue."
+            )
+        ),
+        AppTutorialStep(
+            id = "player",
+            destination = TutorialDestination.PLAYER,
+            title = "Zero-Gap Player & Gestures",
+            subtitle = "One unified player for YouTube video, audio-only mode, and open audio.",
+            highlights = listOf(
+                "Swipe up on the mini-player to expand; swipe down to minimize.",
+                "Tap the Camera icon in the top bar to switch between live Video and Thumbnail-only saver mode.",
+                "Pressing Home or Back keeps audio playing in the background with notification controls, and your queue is saved on exit."
+            )
+        ),
+        AppTutorialStep(
+            id = "settings",
+            destination = TutorialDestination.SETTINGS,
+            title = "Lowkey Shield, Themes & Updates",
+            subtitle = "Customize protection, look, search providers, and in-app updates.",
+            highlights = listOf(
+                "Lowkey Shield runs 5 protection layers including uBlock host filtering, YouTube ad-pruning, and SponsorBlock non-music skip.",
+                "Choose from 6 dark & light themes, toggle individual search platforms, and check GitHub releases directly in App Updates.",
+                "You can replay this guide anytime from your Profile card in Settings."
+            )
+        )
+    )
+}

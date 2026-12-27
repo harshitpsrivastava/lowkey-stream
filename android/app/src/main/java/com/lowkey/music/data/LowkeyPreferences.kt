@@ -42,6 +42,12 @@ class LowkeyPreferences(context: Context) {
             prefs.edit().putBoolean("profile_prompted", value).apply()
         }
 
+    var tutorialCompleted: Boolean
+        get() = prefs.getBoolean("tutorial_completed", false)
+        set(value) {
+            prefs.edit().putBoolean("tutorial_completed", value).apply()
+        }
+
     var locationId: String
         get() = prefs.getString("location_id", "IN") ?: "IN"
         set(value) {
@@ -234,12 +240,19 @@ class LowkeyPreferences(context: Context) {
             prefs.edit().putBoolean("shield_block_third_party_cookies", value).apply()
         }
 
+    var shieldSkipSponsorSegments: Boolean
+        get() = prefs.getBoolean("shield_skip_sponsor_segments", true)
+        set(value) {
+            prefs.edit().putBoolean("shield_skip_sponsor_segments", value).apply()
+        }
+
     fun loadShieldConfig(): ShieldConfig = ShieldConfig(
         shieldsEnabled = blockKnownTrackers,
         blockTrackersAndAds = shieldBlockAds,
         youtubeScriptletsEnabled = shieldYouTubeScriptlets,
         cosmeticFilteringEnabled = shieldCosmeticHiding,
-        blockThirdPartyCookies = shieldBlockThirdPartyCookies
+        blockThirdPartyCookies = shieldBlockThirdPartyCookies,
+        skipSponsorSegments = shieldSkipSponsorSegments
     )
 
     fun loadSavedPlaylists(): List<SavedPlaylist> {
