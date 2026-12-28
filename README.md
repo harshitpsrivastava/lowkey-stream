@@ -1,51 +1,127 @@
-# Lowkey (`lowkey-stream`)
+<p align="center">
+  <img src="app-icon.svg" width="84" height="84" alt="Lowkey logo" />
+</p>
 
-Open-source, privacy-first **open-audio client and personal media hub** built for **Web PWA** (`v119`) and **Native Android** (`v1.3.4` / Build `9`, Kotlin, Jetpack Compose, and Jetpack Media3). Lowkey brings Creative Commons and public-domain catalogs, local device music folders, and privacy-enhanced web embeds (`youtube-nocookie.com`) into one interface — with no central account wall and no media hosted on project servers.
+<h1 align="center">Lowkey (<code>lowkey-stream</code>)</h1>
 
-> **Latest Downloads**
-> - **Android APK (in repository):** [`downloads/lowkey-v1.3.4.apk`](downloads/lowkey-v1.3.4.apk) (`v1.3.4` · Build `9`)
-> - **GitHub Releases:** [Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases)
-> - **Web App (GitHub Pages mirrors & standalone web):** Serve root with `python server.py` or host statically (Piped public search fallback runs automatically without Python).
+<p align="center">
+  <strong>Privacy-first open-audio client and personal media hub for Web PWA and Native Android.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/harshitpsrivastava/lowkey-stream/releases">
+    <img src="https://img.shields.io/badge/Android-v1.3.4%20(Build%209)-c9ef77?style=for-the-badge&logo=android&logoColor=10110f" alt="Android v1.3.4" />
+  </a>
+  <a href="#web-pwa--python-server">
+    <img src="https://img.shields.io/badge/Web%20PWA-v119-141d19?style=for-the-badge&logo=googlechrome&logoColor=c9ef77" alt="Web PWA v119" />
+  </a>
+  <a href="https://github.com/harshitpsrivastava/lowkey-stream/actions">
+    <img src="https://img.shields.io/github/actions/workflow/status/harshitpsrivastava/lowkey-stream/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-1b2620?style=for-the-badge" alt="MIT License" />
+  </a>
+</p>
+
+<p align="center">
+  <a href="downloads/lowkey-v1.3.4.apk">Download Android APK (v1.3.4)</a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://github.com/harshitpsrivastava/lowkey-stream/releases">GitHub Releases</a>
+  &nbsp;&middot;&nbsp;
+  <a href="ENGINEERING_LOG.md">Engineering Log</a>
+  &nbsp;&middot;&nbsp;
+  <a href="pc-server/README.md">PC Server &amp; .exe</a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/hero-showcase.png" width="100%" alt="Lowkey Android v1.3.4 showcase across Home, Search, Expanded Player, and Settings" />
+</p>
+
+Lowkey brings Creative Commons and public-domain audio catalogs (`Audius`, `Internet Archive`, `Open Radio`, `Open Podcasts`, `MusicBrainz`, `Catalog`, `Jamendo`, `Spotube`), local device music folders, and privacy-enhanced web embeds (`youtube-nocookie.com`) into one interface — with no central account wall and no media hosted on project servers.
 
 ---
 
-## Features
+## App Preview
 
-### 1. Unified Player, Zero-Gap Engine & Background Playback
-- **Single Unified Player (Android & Web):** Plays open-audio catalogs (`Audius`, `Internet Archive`, `Open Radio`, `Open Podcasts`, `MusicBrainz`, `Catalog`, `Jamendo`, `Spotube`, `Local`) alongside standard web embeds inside one shared mini-player bar and expanded full player.
-- **Zero-Gap Audio Engine (`v1.3.4`):** Combines a single-authority `AudioFocusCoordinator` (preventing WebView and ExoPlayer focus conflicts), `DefaultPreloadManager`, music-tuned `DefaultLoadControl`, `WAKE_MODE_NETWORK` on Media3, `RENDERER_PRIORITY_IMPORTANT` on WebViews, dual-deck shadow pre-warming for queued tracks, and ~30 ms stepped gain ramps for smooth transitions.
-- **Swipe Motion Gestures:** Swipe **up** on the collapsed mini player to expand the full player; swipe **down** on the expanded player to return to the mini player.
-- **Background Playback & Notification Controls (Android):** Powered by `PlaybackService` (`Media3 MediaSessionService`), keeping audio playback active across **Home**, **Back**, and lockscreen/notification controls.
-- **Audio Focus / Thumbnail Mode:** Toggle between video view and album artwork inside the expanded player without interrupting playback (including an AV1 software-decode fallback guard in Audio-Only mode).
-- **Persistent Queue & State:** Closing or force-stopping the app preserves the active track, saved playback position, shuffle/repeat toggles, and multi-song queue across restarts.
+<table align="center">
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/android-home.png" width="210" alt="Home screen with morning greeting and curated collages" /><br />
+      <strong>Home &amp; Mixes</strong><br />
+      <sub>Clock-aware greeting &amp; 2&times;2 collage mixes</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/android-search.png" width="210" alt="Multi-platform search screen across YouTube, Archive, Podcasts, and Catalog" /><br />
+      <strong>Unified Search</strong><br />
+      <sub>Open catalogs &amp; embeds in one feed</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/android-player.png" width="210" alt="Expanded Media3 player with shield and audio focus toggle" /><br />
+      <strong>Unified Player</strong><br />
+      <sub>Swipe up/down &amp; Video/Art toggle</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/screenshots/android-settings.png" width="210" alt="Settings screen with Lowkey Shield, Appearance, and App Guide" /><br />
+      <strong>Shield &amp; Settings</strong><br />
+      <sub>5-layer privacy hygiene &amp; updater</sub>
+    </td>
+  </tr>
+</table>
 
-### 2. Embeddable Queues & Personalized Mixes
-- **For Your Searches Mix (`For Your Searches · <Genre>`):** Builds a single-song playlist (`~45s–10m`, filtering out long 30–40 min compilations) from recent search queries and genre matches, displayed with a 2×2 artwork collage.
-- **Playable Queue Filtering:** Automatically generated Home, Regional, Search-based, and custom playlists filter for tracks marked embeddable (`embeddableOnly = true` using `youtube-nocookie.com`) so queues play cleanly inside the embedded player without stalling. Any item that cannot embed at runtime is cached locally and skipped cleanly to the next playable track.
-- **Region & Era Selection:** Scope Home, Discover, and Library mixes to your chosen region (`India`, `Global`, `US`, `UK`, `South Korea`, `Japan`, `Latin America`), regional industries, and era (`90s`, `2000s Nostalgia`, `Latest Modern`).
+<h3 align="center">Live Dark &amp; Light Palettes</h3>
 
-### 3. Lowkey Shield (Privacy Hygiene), Interactive Tutorial & Multi-Source Search
-- **Lowkey Shield (Client-Side Privacy & Focus Protection):** Filters third-party analytics and tracking domains (`pagead`, QOE/log beacons), enforces privacy-enhanced `youtube-nocookie.com` cookie isolation, simplifies distracting embed chrome for small mobile screens, and integrates optional k-anonymous **SponsorBlock** (`music_offtopic`, `sponsor`, `intro`) timestamps.
-- **Respects Creator Embed Settings:** If you disable the **Restriction-free** filter in Search and tap a video whose creator disabled third-party embedding (`Shield Browser` badge), Lowkey hands playback off to the standard original webpage inside an isolated in-app browser view instead of proxying or re-hosting streams.
-- **First-Time Full-App Tutorial & Settings Guide (`v1.3.4`):** Interactive 7-step walkthrough (`Home`, `Search`, `Discover`, `Library`, `Local`, `Player & Gestures`, `Settings & Shield`) with **Skip** / **Explore Now** buttons plus an **App Guide** / **Replay Tutorial** option in **Settings**.
-- **Minimalist Search & Provider Toggles:** Unified platform filter (`All`, `Spotube`, `Audius`, `Archive`, `Open Radio`, `Podcasts`, `MusicBrainz`, `Catalog`, `YouTube`, `Local`), **Restriction-free** & **30s preview** toggles (clearly badged `Catalog / 30-second preview`), and per-platform switches in **Settings**.
+<p align="center">
+  <img src="docs/screenshots/themes-strip.png" width="100%" alt="Four live Android palettes: Midnight Indigo, Warm Ember, Sage Ivory, and Forest Lime" />
+</p>
 
-### 4. Profile, Compact Greeting, Settings & Local Library
-- **Settings-Aligned Home Greeting & Profile:** Compact Home greeting card paired with persistent profile names and local phone-clock greetings:
+<p align="center">
+  <sub>Switch across 6 built-in themes (<em>Forest Lime</em>, <em>Midnight Indigo</em>, <em>Warm Ember</em>, <em>Sage Ivory</em>, <em>Warm Sand</em>, <em>Nordic Mist</em>) from the top bar or Settings without interrupting playback.</sub>
+</p>
+
+---
+
+## Tech Stack
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin" />
+  <img src="https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
+  <img src="https://img.shields.io/badge/Media3%20ExoPlayer-3DDC84?style=for-the-badge&logo=android&logoColor=10110f" alt="Media3 1.5.1" />
+  <img src="https://img.shields.io/badge/JavaScript%20ES6%2B-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black" alt="JavaScript" />
+  <img src="https://img.shields.io/badge/HTML5%20%2F%20CSS3-E34F26?style=for-the-badge&logo=html5&logoColor=white" alt="HTML5 & CSS3" />
+  <img src="https://img.shields.io/badge/Python%203.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python" />
+  <img src="https://img.shields.io/badge/SQLite-003B57?style=for-the-badge&logo=sqlite&logoColor=white" alt="SQLite" />
+  <img src="https://img.shields.io/badge/GitHub%20Actions-2088FF?style=for-the-badge&logo=githubactions&logoColor=white" alt="GitHub Actions" />
+</p>
+
+---
+
+## Core Capabilities
+
+| Area | Highlights |
+| :--- | :--- |
+| **Unified Playback & Zero-Gap Engine** | Single `Media3 MediaSessionService` across open-audio catalogs and web embeds; single-authority `AudioFocusCoordinator`, `DefaultPreloadManager`, `256 MB` rolling `SimpleCache`, `WAKE_MODE_NETWORK`, dual-deck shadow pre-warming, and ~30 ms stepped gain ramps. |
+| **Player Gestures & Background Mode** | Swipe **up/down** between mini player and expanded view; toggle between **Video** and **Album Art** focus mode (with AV1 decode guard in Audio-Only mode); background notification & lockscreen controls across Home and Back; persistent multi-song queue and playback timestamps. |
+| **Personalized Discovery & Queues** | `For Your Searches · <Genre>` single-song mixes (`~45s–10m` filtering out long compilations) with 2&times;2 collages; `embeddableOnly` queue filtering so playlists play cleanly; region & era isolation (`India`, `Global`, `US`, `UK`, `South Korea`, `Japan`, `Latin America`; `90s`, `2000s Nostalgia`, `Latest Modern`). |
+| **Lowkey Shield (Privacy Hygiene)** | Client-side tracker/analytics domain blocking, `youtube-nocookie.com` cookie isolation, compact mobile embed presentation, and optional k-anonymous **SponsorBlock** (`music_offtopic`, `sponsor`, `intro`) segment skipping. Respects creator embed settings by delegating restricted search links to an isolated browser view. |
+| **Onboarding, Settings & Offline** | Interactive 7-step first-run tutorial with **Skip** / **Explore Now** plus **App Guide** replay in Settings; offline caching for eligible open-audio (`TrackItem`) streams; local device folder picker; direct in-app GitHub release updater (`FileProvider`). |
+
+<details>
+<summary><strong>Clock-Synced Home Greetings &amp; Settings Order</strong></summary>
+
+- **Phone-clock greeting windows:**
   - `4:00 AM – 11:59 AM`: **Good Morning**
   - `12:00 PM – 3:59 PM`: **Good Afternoon**
   - `4:00 PM – 9:59 PM`: **Good Evening**
   - `10:00 PM – 3:59 AM`: **Night Vibes**
-- **Streamlined Settings Order (`v1.3.4`):** **Username & Greeting** at the top, **Lowkey Shield** underneath, **Appearance** (6 dark/light themes), **Region & Audio Preferences**, **Open-Source Search Platforms**, **App Updates (GitHub)**, and **Notifications & PC Server (Optional)**.
-- **Offline Caching (Open Audio Only) & Local Folders:** Save eligible open-audio (`TrackItem`) streams for offline listening with progress indicators, connect local device audio folders, or add direct HTTPS artist streams while preserving source attribution.
+- **Settings hierarchy (`v1.3.4`):** **Username &amp; Greeting** &rarr; **Lowkey Shield** &rarr; **Appearance** (6 themes) &rarr; **Region &amp; Audio Preferences** &rarr; **Open-Source Search Platforms** &rarr; **App Updates (GitHub)** &rarr; **Notifications &amp; PC Server (Optional)**.
 
-### 5. In-App GitHub Updater (`Settings → App Updates (GitHub)`)
-- **Android:** Checks `harshitpsrivastava/lowkey-stream` Releases and `main` branch versions on startup (and via **Check GitHub Now**), downloads release `.apk` files with a progress bar, handles *Install unknown apps* via `MainActivity.onResume()`, and opens the Android package installer via `FileProvider`.
-- **Web (`v119`):** Checks GitHub `main` (`src/config.js`) and GitHub Releases from **Settings → App updates & releases**, offering a cache refresh and direct APK link.
+</details>
 
 ---
 
-## Quick Start (Web / PWA + Python Server)
+## Getting Started
+
+### Web PWA + Python Server
 
 Requires Python 3.10+.
 
@@ -53,22 +129,18 @@ Requires Python 3.10+.
 python server.py
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser. Static hosting works standalone via CORS-friendly Piped public mirrors when Python is absent.
 
----
+### Dedicated PC Server &amp; `.exe` Packager (`pc-server/`)
 
-## Dedicated PC Server & `.exe` Packager (`pc-server/`)
+See [`pc-server/README.md`](pc-server/README.md) to run an isolated desktop database (`python pc-server/run_pc_server.py`), enable optional `--lan` sync with Android, or package `Lowkey.exe` via PyInstaller (`python pc-server/build_exe.py`).
 
-See [`pc-server/README.md`](pc-server/README.md) for running an isolated desktop backend (`python pc-server/run_pc_server.py`), optional `--lan` sync for Android **Settings → PC Server (`server.py` · Optional)**, and packaging a standalone Windows `Lowkey.exe` via PyInstaller (`python pc-server/build_exe.py`).
+### Native Android (`android/`)
 
----
+- **Prebuilt APK:** [`downloads/lowkey-v1.3.4.apk`](downloads/lowkey-v1.3.4.apk) (`v1.3.4` &middot; Build `9`) or [GitHub Releases](https://github.com/harshitpsrivastava/lowkey-stream/releases).
+- **Signing &amp; Security Note (`v1.3.1+`):** Debug builds share [`android/app/lowkey-debug.keystore`](android/app/lowkey-debug.keystore) so local builds and GitHub CI releases update in place cleanly. Because debug keystore credentials are public in build config, **only install APKs downloaded directly from `https://github.com/harshitpsrivastava/lowkey-stream` or built locally from source** *(for public release channels outside GitHub CI testing, replace with a private release keystore via repository secrets)*.
 
-## Native Android (`android/`)
-
-- **APK Download:** [`downloads/lowkey-v1.3.4.apk`](downloads/lowkey-v1.3.4.apk) (`v1.3.4` / Build `9`) or the [GitHub Releases page](https://github.com/harshitpsrivastava/lowkey-stream/releases).
-- **Signing & Update Verification Note (`v1.3.1+`):** For seamless local and GitHub Actions CI testing builds, debug APKs share [`android/app/lowkey-debug.keystore`](android/app/lowkey-debug.keystore). Because debug keystore parameters are public in open-source build config, **only install APKs downloaded directly from `https://github.com/harshitpsrivastava/lowkey-stream` or built locally from source** *(for public release channels outside GitHub CI testing, replace with a private release keystore via repository secrets)*.
-
-Requires JDK 17+ and Android SDK Platform 35. Open `android/` in Android Studio or build from the CLI:
+Requires JDK 17+ and Android SDK Platform 35:
 
 ```powershell
 cd android
@@ -77,7 +149,7 @@ cd android
 
 ---
 
-## Verification & CI Tests
+## Verification &amp; Project Docs
 
 ```bash
 # Check synchronized web cache-busting versions
@@ -93,17 +165,19 @@ node --test tests/test_web_modules.mjs
 cd android && ./gradlew testDebugUnitTest assembleDebug
 ```
 
-GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all Web, Python, and Android checks on every push/PR to `main` and publishes APK releases when a `v*` tag is pushed.
-
-## Engineering Log & Update Playbook
-
-For past releases, core architectural techniques, solved bug root causes, and future upgrade plans (`v1.3.5` / `v1.4.0+`), see [`ENGINEERING_LOG.md`](ENGINEERING_LOG.md).
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs Web, Python, and Android checks on every push/PR to `main` and publishes APK releases on `v*` tags. For past releases, architecture internals, solved edge cases, and the `v1.3.5` / `v1.4.0` roadmap, see [`ENGINEERING_LOG.md`](ENGINEERING_LOG.md).
 
 ---
 
-## Content, Attribution & Legal Notice
+## Content, Attribution &amp; Legal Notice
 
 - **Client-Only Architecture:** Lowkey is a non-commercial, open-source client interface for personal and educational use. It **does not host, mirror, upload, or redistribute** audio, video, or artwork on any project server — all remote metadata, previews, and embeds load directly from third-party public APIs and official web embed endpoints on your own device.
-- **Third-Party Rights & Terms:** Audio tracks, videos, station streams, artwork, and metadata belong to their respective creators and rights holders. Attribution is not permission to redistribute; users are solely responsible for verifying source licenses (such as Creative Commons or Public Domain terms on open catalogs) and complying with third-party platform Terms of Service and applicable copyright laws.
+- **Third-Party Rights &amp; Terms:** Audio tracks, videos, station streams, artwork, and metadata belong to their respective creators and rights holders. Attribution is not permission to redistribute; users are solely responsible for verifying source licenses (such as Creative Commons or Public Domain terms on open catalogs) and complying with third-party platform Terms of Service and applicable copyright laws.
 - **No Affiliation or Endorsement:** Lowkey is an independent project and is not affiliated with, sponsored by, or endorsed by Google LLC / YouTube, Audius, Internet Archive, MusicBrainz, Jamendo, SponsorBlock, or any third-party trademark mentioned in this repository. All product names and trademarks remain the property of their respective owners.
 - **Software License:** Only Lowkey's own source code in this repository is licensed under the [MIT License](LICENSE); that license does not grant rights to any third-party media content accessed through the app.
+
+---
+
+<p align="center">
+  Built by <a href="https://github.com/harshitpsrivastava">Harshit Prakash Srivastava</a> &middot; <a href="LICENSE">MIT License</a>
+</p>
