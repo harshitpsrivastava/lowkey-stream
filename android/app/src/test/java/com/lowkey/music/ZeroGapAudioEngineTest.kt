@@ -2,7 +2,9 @@ package com.lowkey.music
 
 import com.lowkey.music.data.SkipSegment
 import com.lowkey.music.data.SponsorBlockRepository
+import com.lowkey.music.data.SpotubeRepository
 import com.lowkey.music.model.AppTutorialCatalog
+import com.lowkey.music.model.TrackItem
 import com.lowkey.music.model.TutorialDestination
 import com.lowkey.music.playback.AudioFocusCoordinator
 import org.junit.Assert.assertEquals
@@ -80,12 +82,11 @@ class ZeroGapAudioEngineTest {
     @Test
     fun appTutorialCoversAllWholeAppDestinations() {
         val steps = AppTutorialCatalog.steps
-        assertEquals(7, steps.size)
+        assertEquals(6, steps.size)
         assertEquals(
             setOf(
                 TutorialDestination.HOME,
                 TutorialDestination.SEARCH,
-                TutorialDestination.DISCOVER,
                 TutorialDestination.LIBRARY,
                 TutorialDestination.LOCAL,
                 TutorialDestination.PLAYER,
@@ -94,5 +95,158 @@ class ZeroGapAudioEngineTest {
             steps.map { it.destination }.toSet()
         )
         assertTrue(steps.all { it.title.isNotBlank() && it.subtitle.isNotBlank() && it.highlights.isNotEmpty() })
+        assertTrue("catalog" !in com.lowkey.music.model.SearchPlatformId.defaultIds)
+        assertTrue("podcasts" !in com.lowkey.music.model.SearchPlatformId.defaultIds)
+        assertTrue(com.lowkey.music.model.SearchFilterCatalog.options.none { it.id == "catalog" || it.id == "podcasts" || it.id == "local" })
+        assertEquals(
+            listOf("all", "youtube", "spotube"),
+            com.lowkey.music.model.SearchFilterCatalog.options.take(3).map { it.id }
+        )
+        assertEquals(
+            listOf("youtube", "spotube"),
+            com.lowkey.music.model.SearchPlatformId.entries.take(2).map { it.id }
+        )
+
+        val ytmJson = org.json.JSONObject(
+            """
+            {
+              "contents": [{
+                "musicResponsiveListItemRenderer": {
+                  "playlistItemData": { "videoId": "BddP6PYo2gs" },
+                  "flexColumns": [
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Kesariya" }] } } },
+                    { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Pritam • Brahmastra • 4:28" }] } } }
+                  ]
+                }
+              }]
+            }
+            """.trimIndent()
+        )
+        val parsedYtm = SpotubeRepository.parseYouTubeMusicItems(ytmJson, limit = 5)
+        assertEquals(1, parsedYtm.size)
+        assertEquals("BddP6PYo2gs", parsedYtm.first().videoId)
+        assertEquals("Kesariya", parsedYtm.first().title)
+        assertEquals("Pritam", parsedYtm.first().channelTitle)
+        assertEquals("4:28", parsedYtm.first().duration)
+
+        val cust = com.lowkey.music.model.PlaylistCustomization(
+            playlistKey = "mix-1",
+            customName = "My Late Night Mix",
+            customMood = "Lo-Fi",
+            sourceMode = com.lowkey.music.model.PlaylistSourceMode.YOUTUBE_MUSIC,
+            customTracks = listOf(com.lowkey.music.model.UnifiedSearchEntry.Video(parsedYtm.first())),
+            hasCustomTrackList = true
+        )
+        val roundTripped = com.lowkey.music.model.PlaylistCustomization.fromJson(cust.toJson())
+        assertEquals("My Late Night Mix", roundTripped?.customName)
+        assertEquals(com.lowkey.music.model.PlaylistSourceMode.YOUTUBE_MUSIC, roundTripped?.sourceMode)
+        assertEquals(1, roundTripped?.customTracks?.size)
+        assertTrue(roundTripped?.hasCustomTrackList == true)
+    }
+
+    @Test
+    fun hybridOpenAudioCrossMatcherScoresFullLengthMatchesAndRejectsPreviews() {
+        val audiusMatch = TrackItem(
+            id = "aud-1",
+            title = "Show Me How",
+            artist = "Men I Trust",
+            streamUrl = "https://discoveryprovider.audius.co/v1/tracks/1/stream",
+            provider = "Audius",
+            providerId = "audius"
+        )
+        val previewRejected = TrackItem(
+            id = "cat-1",
+            title = "Show Me How",
+            artist = "Men I Trust",
+            streamUrl = "https://audio-ssl.itunes.apple.com/preview.m4a",
+            provider = "Catalog / 30-second preview",
+            providerId = "catalog",
+            isPreviewOnly = true
+        )
+        val podcastRejected = TrackItem(
+            id = "pod-1",
+            title = "Show Me How",
+            artist = "Podcast Host",
+            streamUrl = "https://example.com/ep.mp3",
+            provider = "Podcast",
+            providerId = "podcasts"
+        )
+        val wrongTrack = TrackItem(
+            id = "aud-2",
+            title = "Completely Different Song",
+            artist = "Someone Else",
+            streamUrl = "https://discoveryprovider.audius.co/v1/tracks/2/stream",
+            provider = "Audius",
+            providerId = "audius"
+        )
+
+        val matchScore = SpotubeRepository.scoreOpenAudioCandidate(
+            queryTitle = "Men I Trust - Show Me How (Official Video)",
+            queryArtist = "Men I Trust",
+            candidate = audiusMatch
+        )
+        assertTrue("Expected strong match score >= 0.72, got $matchScore", matchScore >= SpotubeRepository.MIN_HYBRID_MATCH_SCORE)
+        assertEquals(
+            0.0,
+            SpotubeRepository.scoreOpenAudioCandidate("Show Me How", "Men I Trust", previewRejected),
+            0.001
+        )
+        assertEquals(
+            0.0,
+            SpotubeRepository.scoreOpenAudioCandidate("Show Me How", "Men I Trust", podcastRejected),
+            0.001
+        )
+        assertEquals(
+            0.0,
+            SpotubeRepository.scoreOpenAudioCandidate("Show Me How", "Men I Trust", wrongTrack),
+            0.001
+        )
+    }
+
+    @Test
+    fun localMusicFolderRoundTripsAndAudioDocumentFilterWorks() {
+        val folder = com.lowkey.music.model.LocalMusicFolder(
+            treeUri = "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FMusic",
+            displayName = "Download/Music",
+            trackCount = 14
+        )
+        val restored = com.lowkey.music.model.LocalMusicFolder.fromJson(folder.toJson())
+        assertEquals(folder, restored)
+        assertEquals(
+            null,
+            com.lowkey.music.model.LocalMusicFolder.fromJson(org.json.JSONObject().put("treeUri", "   "))
+        )
+        assertEquals(
+            "Music folder",
+            com.lowkey.music.model.LocalMusicFolder.fromJson(
+                org.json.JSONObject()
+                    .put("treeUri", "content://example/tree/primary%3A")
+                    .put("trackCount", -3)
+            )?.let {
+                assertEquals(0, it.trackCount)
+                it.displayName
+            }
+        )
+
+        assertTrue(SpotubeRepository.isAudioDocument("song.mp3", null))
+        assertTrue(SpotubeRepository.isAudioDocument("track.FLAC", "application/octet-stream"))
+        assertTrue(SpotubeRepository.isAudioDocument("voice.m4a", "audio/mp4"))
+        assertTrue(SpotubeRepository.isAudioDocument("noext", "audio/mpeg"))
+        assertTrue(!SpotubeRepository.isAudioDocument("cover.jpg", "image/jpeg"))
+        assertTrue(!SpotubeRepository.isAudioDocument("notes.pdf", "application/pdf"))
+        assertTrue(!SpotubeRepository.isAudioDocument("readme.txt", "text/plain"))
+
+        assertEquals(
+            "Download/Music",
+            SpotubeRepository.formatFolderDisplayName(
+                "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FMusic"
+            )
+        )
+        assertEquals(
+            "Music folder",
+            SpotubeRepository.formatFolderDisplayName(
+                "content://com.android.externalstorage.documents/tree/primary%3A"
+            )
+        )
     }
 }

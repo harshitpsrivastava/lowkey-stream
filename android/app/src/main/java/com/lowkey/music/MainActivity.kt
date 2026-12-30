@@ -40,6 +40,21 @@ class MainActivity : ComponentActivity() {
         viewModel.addLocalAudio(persistedUris)
     }
 
+    private val localFolderPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri == null) return@registerForActivityResult
+        try {
+            contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            viewModel.addLocalFolder(treeUri)
+        } catch (error: SecurityException) {
+            viewModel.reportStatusMessage("Could not keep access to that folder. Try choosing a different audio folder.")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestNotificationPermissionIfNeeded()
@@ -51,7 +66,8 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     viewModel = viewModel,
                     onRequestNotificationPermission = { requestNotificationPermissionIfNeeded(forcePrompt = true) },
-                    onPickLocalAudio = { localAudioPicker.launch(arrayOf("audio/*")) }
+                    onPickLocalAudio = { localAudioPicker.launch(arrayOf("audio/*")) },
+                    onPickLocalFolder = { localFolderPicker.launch(null) }
                 )
             }
         }
@@ -61,6 +77,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         viewModel.refreshGreetingFromPhoneClock()
         viewModel.retryPendingUpdateInstallIfPermitted()
+        viewModel.checkGitHubUpdatesIfStale()
     }
 
     private fun requestNotificationPermissionIfNeeded(forcePrompt: Boolean = false) {

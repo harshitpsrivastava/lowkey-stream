@@ -34,7 +34,6 @@
         <nav class="primary-nav" aria-label="Main navigation">
           <a class="nav-link active" href="#home" data-page-link="home"><span class="nav-icon">⌂</span>Home</a>
           <a class="nav-link" href="#search" data-page-link="search"><span class="nav-icon">⌕</span>Search</a>
-          <a class="nav-link" href="#discover" data-page-link="discover"><span class="nav-icon">✦</span>Discover</a>
           <a class="nav-link" href="#library" data-page-link="library"><span class="nav-icon">▤</span>Your library</a>
           <a class="nav-link" href="#local" data-page-link="local"><span class="nav-icon">♫</span>Local music</a>
           <a class="nav-link" href="#settings" data-page-link="settings"><span class="nav-icon">⚙</span>Settings</a>
@@ -76,16 +75,13 @@
             </label>
             <select id="search-platform-filter" class="search-platform-select" aria-label="Filter search platform" title="Choose music platform to search">
               <option value="all">All platforms</option>
+              <option value="youtube">YouTube</option>
               <option value="spotube">Spotube (All open)</option>
               <option value="audius">Audius</option>
               <option value="archive">Internet Archive</option>
               <option value="radio">Open Radio</option>
-              <option value="podcasts">Open Podcasts</option>
               <option value="musicbrainz">MusicBrainz</option>
-              <option value="catalog">Music Catalog</option>
               <option value="jamendo">Jamendo</option>
-              <option value="youtube">YouTube</option>
-              <option value="local">Local library</option>
             </select>
           </search>
           <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to light mode" title="Switch to light mode"><span class="theme-toggle-icon" aria-hidden="true">☼</span></button>
@@ -98,7 +94,7 @@
             <div class="search-minimal-bar">
               <div class="search-scope-tags" role="group" aria-label="Search playback filters">
                 <button class="search-scope-tag search-embed-filter is-active" id="youtube-embed-filter-pill" type="button" aria-pressed="true" title="Show only YouTube videos that allow embedded playback">Restriction-free</button>
-                <button class="search-scope-tag is-active" id="preview-filter-pill" type="button" aria-pressed="true" title="Include 30-second preview tracks (turn off to hide 30s previews)">30s preview</button>
+                <button class="search-scope-tag" id="preview-filter-pill" type="button" aria-pressed="false" hidden title="30-second catalog previews are disabled">30s preview</button>
               </div>
               <div class="search-bar-tools">
                 <select id="mobile-search-platform-filter" class="search-platform-select mobile-platform-select" aria-label="Filter music platform" title="Choose music platform to search"></select>
@@ -182,27 +178,40 @@
             </div>
             <div class="playlist-grid" id="home-playlist-grid"></div>
             <div class="home-playlist-panel" id="home-playlist-panel" hidden>
-              <div class="section-title-row home-playlist-panel-header">
-                <div>
-                  <p class="eyebrow" id="home-playlist-eyebrow">STREAMING PLAYLIST</p>
+              <div class="home-playlist-hero">
+                <div class="home-playlist-cover" id="home-playlist-cover"></div>
+                <div class="home-playlist-hero-copy">
+                  <p class="eyebrow" id="home-playlist-eyebrow">YOUTUBE MUSIC</p>
                   <h3 id="home-playlist-title">Slow mornings</h3>
-                </div>
-                <div class="home-playlist-actions">
-                  <button class="mode-pill-button shuffle-button" type="button" data-mode-pill="shuffle" aria-label="Toggle shuffle" aria-pressed="false" title="Shuffle playback">
-                    <span class="mode-pill-dot" aria-hidden="true"></span>
-                    <span aria-hidden="true">⤨</span>
-                    <span class="mode-pill-label">Shuffle · Off</span>
-                  </button>
-                  <button class="mode-pill-button repeat-button" type="button" data-mode-pill="repeat" aria-label="Toggle repeat" aria-pressed="false" title="Repeat current song">
-                    <span class="mode-pill-dot" aria-hidden="true"></span>
-                    <span aria-hidden="true">⟳</span>
-                    <span class="mode-pill-label">Repeat · Off</span>
-                  </button>
-                  <button class="local-add-button" id="home-playlist-play-all" type="button">▶ Stream playlist</button>
-                  <button class="local-add-button local-fallback-button" id="home-playlist-close" type="button" aria-label="Close playlist view">Close</button>
+                  <p class="settings-status" id="home-playlist-status" role="status" aria-live="polite"></p>
+                  <div class="home-playlist-actions">
+                    <button class="local-add-button" id="home-playlist-play-all" type="button">▶ Play</button>
+                    <button class="local-add-button local-fallback-button" id="home-playlist-add-queue" type="button">＋ Add to queue</button>
+                    <button class="local-add-button local-fallback-button" id="home-playlist-edit" type="button">✎ Edit</button>
+                    <button class="mode-pill-button shuffle-button" type="button" data-mode-pill="shuffle" aria-label="Toggle shuffle" aria-pressed="false" title="Shuffle playback">
+                      <span class="mode-pill-dot" aria-hidden="true"></span>
+                      <span aria-hidden="true">⤨</span>
+                      <span class="mode-pill-label">Shuffle · Off</span>
+                    </button>
+                    <button class="mode-pill-button repeat-button" type="button" data-mode-pill="repeat" aria-label="Repeat Off — stops after song" aria-pressed="false" title="Repeat Off — stops after current song">
+                      <span class="mode-pill-dot" aria-hidden="true"></span>
+                      <span class="repeat-glyph" aria-hidden="true"></span>
+                      <span class="mode-pill-label">Repeat · Off</span>
+                    </button>
+                    <button class="local-add-button local-fallback-button" id="home-playlist-close" type="button" aria-label="Close playlist view">Close</button>
+                  </div>
                 </div>
               </div>
-              <p class="settings-status" id="home-playlist-status" role="status" aria-live="polite"></p>
+              <div class="home-playlist-edit-bar" id="home-playlist-edit-bar" hidden>
+                <input id="home-playlist-edit-name" type="text" maxlength="42" placeholder="Playlist name" aria-label="Playlist name" />
+                <select id="home-playlist-edit-source" class="settings-select" aria-label="Playlist source">
+                  <option value="youtube_music">YouTube Music</option>
+                  <option value="open_audio">Open Audio</option>
+                  <option value="hybrid">Hybrid (YT Music + Open)</option>
+                </select>
+                <button class="local-add-button" id="home-playlist-edit-save" type="button">Save</button>
+                <button class="local-add-button local-fallback-button" id="home-playlist-edit-cancel" type="button">Cancel</button>
+              </div>
               <div class="track-list home-playlist-tracks" id="home-playlist-tracks" role="list"></div>
             </div>
           </section>
@@ -227,25 +236,6 @@
             <p class="settings-help">Popular public playlists, not personalized account recommendations. Choose a video to watch it in Lowkey’s embedded YouTube player.</p>
             <p class="settings-status" id="youtube-home-status" role="status" aria-live="polite"></p>
             <div class="youtube-playlist-list" id="youtube-home-recommendations"></div>
-          </section>
-          </section>
-
-          <section class="page-view" id="page-discover" data-page="discover" hidden>
-          <section class="page-heading">
-            <p class="eyebrow" id="discover-region-eyebrow">FIND YOUR NEXT FAVORITE</p>
-            <h1>Discover</h1>
-            <p class="page-subtitle" id="discover-region-subtitle">A few good things, ready when you are.</p>
-            <p class="demo-notice" role="note">Stream tracks directly via Spotube’s open providers, search above, watch YouTube, or play your own audio in Local.</p>
-          </section>
-          <section class="tracks-section">
-            <div class="section-title-row tracks-heading">
-              <div>
-                <p class="eyebrow">A FEW GOOD THINGS</p>
-                <h2>On repeat <span>↗</span></h2>
-              </div>
-              <button class="see-all" type="button">View queue <span>→</span></button>
-            </div>
-            <div class="track-list" id="track-list" role="list"></div>
           </section>
           </section>
 
@@ -416,10 +406,9 @@
                   <div class="spotube-config-row">
                     <label class="settings-select-label" for="spotube-provider-select">ACTIVE STREAMING PROVIDER</label>
                     <select id="spotube-provider-select" class="settings-select">
-                      <option value="hybrid">All open providers (Audius, Internet Archive + Catalog)</option>
+                      <option value="hybrid">All open providers (Audius + Internet Archive)</option>
                       <option value="audius">Audius only (Full-length open audio streams)</option>
                       <option value="archive">Internet Archive only (Full-length open audio)</option>
-                      <option value="catalog">Music Catalog only (30s previews)</option>
                       <option value="bridge">Spotube Local Bridge (Custom HTTP endpoint)</option>
                     </select>
                   </div>
@@ -453,7 +442,7 @@
                   <span class="settings-chevron" aria-hidden="true">⌄</span>
                 </summary>
                 <div class="settings-accordion-body">
-                  <p class="settings-description">Select your location to tailor Home, Discover, Your library, and your customizable “Just for you” mixes with regional music styles (such as Bollywood, Tollywood, and Bhojpuri in India) and era preferences.</p>
+                  <p class="settings-description">Select your location to tailor Home, Your library, and your customizable “Just for you” mixes with regional music styles (such as Bollywood, Tollywood, and Bhojpuri in India) and era preferences.</p>
                   <div class="location-settings-grid">
                     <div>
                       <label class="settings-select-label" for="location-select">SELECT LOCATION / REGION</label>
@@ -484,7 +473,7 @@
                   <div class="settings-actions">
                     <button class="local-add-button" id="location-customize-mix-button" type="button">Customize mix &amp; keywords ✎</button>
                   </div>
-                  <p class="settings-status" id="location-status" role="status" aria-live="polite">Global mode is active across Home, Discover, and Library.</p>
+                  <p class="settings-status" id="location-status" role="status" aria-live="polite">Global mode is active across Home and Library.</p>
                 </div>
               </details>
 
@@ -548,6 +537,34 @@
                   <div class="settings-actions">
                     <a class="local-add-button provider-link" href="https://github.com/chayotic/Open-Source-Music-Streaming-Apps" target="_blank" rel="noopener noreferrer">Browse full FOSS list on GitHub ↗</a>
                   </div>
+                </div>
+              </details>
+
+              <details class="settings-card settings-accordion">
+                <summary class="settings-summary">
+                  <span class="settings-option-mark" aria-hidden="true">♪</span>
+                  <span class="settings-summary-copy"><small>SOUND &amp; CLARITY</small><strong>Audio quality &amp; EQ</strong></span>
+                  <span class="settings-connection" id="audio-quality-state">Balanced · Limiter ON · Full quality</span>
+                  <span class="settings-chevron" aria-hidden="true">⌄</span>
+                </summary>
+                <div class="settings-accordion-body">
+                  <p class="settings-description">Removes forced low-bitrate audio in audio-only mode and applies a perceptual volume taper with peak headroom so loud tracks stay clean instead of harsh or distorted. Full 5-band DynamicsProcessing EQ runs natively in the Android app.</p>
+                  <label class="settings-select-label" for="audio-profile-select">SOUND PROFILE (ANDROID NATIVE EQ)</label>
+                  <select id="audio-profile-select" class="settings-select">
+                    <option value="balanced">Balanced (Warm low end, softened sharpness)</option>
+                    <option value="warm_bass">Warm Bass (Fuller bass with extra headroom)</option>
+                    <option value="vocal_clear">Vocal Clear (Present vocals, tamed sibilance)</option>
+                    <option value="flat">Flat (Original unmodified audio)</option>
+                  </select>
+                  <p class="settings-help" id="audio-profile-description">Warm low end, softened sharpness</p>
+                  <label class="settings-toggle-row">
+                    <input type="checkbox" id="audio-anti-distortion-toggle" checked />
+                    <span><strong>Anti-Distortion Limiter</strong> — Adds -1.5 dB headroom + smooth volume curve to reduce clipping at 100%</span>
+                  </label>
+                  <label class="settings-toggle-row">
+                    <input type="checkbox" id="audio-data-saver-toggle" />
+                    <span><strong>Audio Data Saver</strong> — Caps hidden YouTube audio-only streams to low quality to save data</span>
+                  </label>
                 </div>
               </details>
 
@@ -621,7 +638,6 @@
     <nav class="mobile-nav" aria-label="Mobile navigation">
       <a class="mobile-nav-link active" href="#home" data-page-link="home"><span>⌂</span>Home</a>
       <a class="mobile-nav-link" href="#search" data-page-link="search"><span>⌕</span>Search</a>
-      <a class="mobile-nav-link" href="#discover" data-page-link="discover"><span>✦</span>Discover</a>
       <a class="mobile-nav-link" href="#library" data-page-link="library"><span>▤</span>Library</a>
       <a class="mobile-nav-link" href="#local" data-page-link="local"><span>♫</span>Local</a>
     </nav>
@@ -641,7 +657,7 @@
           <button class="control-button skip-button is-prev" id="previous-button" type="button" aria-label="Previous track"><svg class="skip-icon-svg" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><rect x="4.5" y="5.5" width="2.6" height="13" rx="1.3" /><path d="M18.6 6.2a1.1 1.1 0 0 0-1.66-.95l-8.1 5.05a1.1 1.1 0 0 0 0 1.86l8.1 5.05a1.1 1.1 0 0 0 1.66-.95V6.2z" /></svg></button>
           <button class="main-play" id="main-play" type="button" aria-label="Play"><span class="play-icon-stage is-arrow" aria-hidden="true"><svg class="play-arrow-svg" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8.5 5.4C7.7 4.9 7 5.4 7 6.3v11.4c0 .9.7 1.4 1.5.9l9.6-5.7c.8-.45.8-1.35 0-1.8L8.5 5.4z" /></svg></span></button>
           <button class="control-button skip-button is-next" id="next-button" type="button" aria-label="Next track"><svg class="skip-icon-svg" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M5.4 6.2a1.1 1.1 0 0 1 1.66-.95l8.1 5.05a1.1 1.1 0 0 1 0 1.86l-8.1 5.05a1.1 1.1 0 0 1-1.66-.95V6.2z" /><rect x="16.9" y="5.5" width="2.6" height="13" rx="1.3" /></svg></button>
-          <button class="control-button repeat-button" type="button" aria-label="Repeat" aria-pressed="false">⟳</button>
+          <button class="control-button repeat-button" type="button" aria-label="Repeat Off — stops after song" aria-pressed="false" title="Repeat Off — stops after current song"><span class="repeat-glyph" aria-hidden="true"></span></button>
         </div>
         <div class="progress-row">
           <span class="player-current-time" id="current-time">0:00</span>
@@ -692,6 +708,9 @@
             </div>
             <div class="expanded-action-row" aria-label="Track actions">
               <button class="mini-heart expanded-heart" type="button" aria-label="Like current song" aria-pressed="false">♡</button>
+              <button class="expanded-icon-button" id="expanded-video-toggle" type="button" aria-label="Switch to HD YouTube video" aria-pressed="false" title="Audio mode — switch to HD YouTube video" hidden>
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2" /><polygon points="22 8 16 12 22 16 22 8" fill="currentColor" stroke="none" /></svg>
+              </button>
               <button class="expanded-icon-button" id="expanded-download-button" type="button" aria-label="Save track for offline listening" title="Save offline">
                 <span aria-hidden="true">↓</span>
               </button>
@@ -716,7 +735,7 @@
               <button class="control-button skip-button is-prev" data-player-action="previous" type="button" aria-label="Previous track"><svg class="skip-icon-svg" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="4.5" y="5.5" width="2.6" height="13" rx="1.3" /><path d="M18.6 6.2a1.1 1.1 0 0 0-1.66-.95l-8.1 5.05a1.1 1.1 0 0 0 0 1.86l8.1 5.05a1.1 1.1 0 0 0 1.66-.95V6.2z" /></svg></button>
               <button class="main-play" data-player-action="play" type="button" aria-label="Play"><span class="play-icon-stage is-arrow" aria-hidden="true"><svg class="play-arrow-svg" viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M8.5 5.4C7.7 4.9 7 5.4 7 6.3v11.4c0 .9.7 1.4 1.5.9l9.6-5.7c.8-.45.8-1.35 0-1.8L8.5 5.4z" /></svg></span></button>
               <button class="control-button skip-button is-next" data-player-action="next" type="button" aria-label="Next track"><svg class="skip-icon-svg" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M5.4 6.2a1.1 1.1 0 0 1 1.66-.95l8.1 5.05a1.1 1.1 0 0 1 0 1.86l-8.1 5.05a1.1 1.1 0 0 1-1.66-.95V6.2z" /><rect x="16.9" y="5.5" width="2.6" height="13" rx="1.3" /></svg></button>
-              <button class="control-button repeat-button" type="button" aria-label="Repeat" aria-pressed="false">⟳</button>
+              <button class="control-button repeat-button" type="button" aria-label="Repeat Off — stops after song" aria-pressed="false" title="Repeat Off — stops after current song"><span class="repeat-glyph" aria-hidden="true"></span></button>
             </div>
             <span class="expanded-controller-note">In-app controls</span>
           </div>
@@ -739,9 +758,9 @@
               <span aria-hidden="true">⤨</span>
               <span class="mode-pill-label">Shuffle · Off</span>
             </button>
-            <button class="mode-pill-button is-compact repeat-button" type="button" data-mode-pill="repeat" aria-label="Toggle repeat" aria-pressed="false" title="Repeat current song">
+            <button class="mode-pill-button is-compact repeat-button" type="button" data-mode-pill="repeat" aria-label="Repeat Off — stops after song" aria-pressed="false" title="Repeat Off — stops after current song">
               <span class="mode-pill-dot" aria-hidden="true"></span>
-              <span aria-hidden="true">⟳</span>
+              <span class="repeat-glyph" aria-hidden="true"></span>
               <span class="mode-pill-label">Repeat · Off</span>
             </button>
           </div>

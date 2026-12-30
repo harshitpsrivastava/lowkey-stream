@@ -24,6 +24,7 @@ import androidx.activity.compose.BackHandler
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.lowkey.music.data.SponsorBlockRepository
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -63,14 +64,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
@@ -81,6 +84,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
@@ -146,12 +150,15 @@ import com.lowkey.music.adblock.LowkeyShieldEngine
 import com.lowkey.music.adblock.ShieldConfig
 import com.lowkey.music.model.EraStyle
 import com.lowkey.music.model.GreetingMode
+import com.lowkey.music.model.LowkeyRepeatMode
 import com.lowkey.music.model.PlaylistMix
 import com.lowkey.music.model.RegionCatalog
 import com.lowkey.music.model.SearchFilterCatalog
 import com.lowkey.music.model.SearchPlatformId
 import com.lowkey.music.model.UnifiedSearchEntry
 import com.lowkey.music.model.YouTubeItem
+import com.lowkey.music.playback.AudioSoundProfile
+import com.lowkey.music.playback.LowkeyAudioEffects
 import com.lowkey.music.ui.LowkeyUiState
 import com.lowkey.music.ui.LowkeyViewModel
 import com.lowkey.music.ui.MainTab
@@ -179,7 +186,8 @@ fun LowkeyAppScreen(
     state: LowkeyUiState,
     viewModel: LowkeyViewModel,
     onRequestNotificationPermission: () -> Unit,
-    onPickLocalAudio: () -> Unit = {}
+    onPickLocalAudio: () -> Unit = {},
+    onPickLocalFolder: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -187,6 +195,10 @@ fun LowkeyAppScreen(
 
     BackHandler(enabled = state.unifiedIsPlaying) {
         context.findActivity()?.moveTaskToBack(true)
+    }
+
+    BackHandler(enabled = state.activeDetailMix != null) {
+        viewModel.closePlaylistDetail()
     }
 
     BackHandler(enabled = state.isPlayerExpanded) {
@@ -216,10 +228,12 @@ fun LowkeyAppScreen(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 val activeThemeLabel = lowkeyThemeOptions.firstOrNull { it.id == state.appearanceThemeId }?.label ?: "Forest Lime"
+                val hasUpdateAvailable = state.githubUpdateInfo?.updateAvailable == true
                 LowkeyTopBar(
                     activeTab = state.activeTab,
                     isLightTheme = LowkeyIsLight,
                     activeThemeLabel = activeThemeLabel,
+                    hasUpdateAvailable = hasUpdateAvailable,
                     onBrandClick = { viewModel.selectTab(MainTab.HOME) },
                     onSearchClick = { viewModel.selectTab(MainTab.SEARCH) },
                     onToggleTheme = { viewModel.toggleLightDarkTheme() },
@@ -250,16 +264,29 @@ fun LowkeyAppScreen(
                             val icon = when (tab) {
                                 MainTab.HOME -> Icons.Filled.Home
                                 MainTab.SEARCH -> Icons.Filled.Search
-                                MainTab.DISCOVER -> Icons.Filled.Explore
                                 MainTab.LIBRARY -> Icons.Filled.LibraryMusic
                                 MainTab.LOCAL -> Icons.Filled.MusicNote
                                 MainTab.SETTINGS -> Icons.Filled.Settings
                             }
                             val selected = state.activeTab == tab
+                            val showUpdateDot = tab == MainTab.SETTINGS && state.githubUpdateInfo?.updateAvailable == true
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { viewModel.selectTab(tab) },
-                                icon = { Icon(icon, contentDescription = tab.label, modifier = Modifier.size(20.dp)) },
+                                icon = {
+                                    Box {
+                                        Icon(icon, contentDescription = tab.label, modifier = Modifier.size(20.dp))
+                                        if (showUpdateDot) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = LowkeyLime,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .size(7.dp)
+                                            ) {}
+                                        }
+                                    }
+                                },
                                 label = { Text(tab.label, fontSize = 10.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = LowkeyLime,
@@ -289,9 +316,8 @@ fun LowkeyAppScreen(
                     when (state.activeTab) {
                         MainTab.HOME -> HomeTab(state, viewModel)
                         MainTab.SEARCH -> SearchTab(state, viewModel)
-                        MainTab.DISCOVER -> DiscoverTab(state, viewModel)
                         MainTab.LIBRARY -> LibraryTab(state, viewModel)
-                        MainTab.LOCAL -> LocalTab(state, viewModel, onPickLocalAudio)
+                        MainTab.LOCAL -> LocalTab(state, viewModel, onPickLocalAudio, onPickLocalFolder)
                         MainTab.SETTINGS -> SettingsTab(state, viewModel, onRequestNotificationPermission)
                     }
                 }
@@ -314,11 +340,13 @@ fun LowkeyAppScreen(
             UnifiedYouTubeWebViewStage(
                 video = activeYouTube,
                 nextPreloadVideo = state.nextPreloadYouTubeVideo,
+                shouldPreCueShadow = state.shouldPreCueShadow,
                 shieldConfig = state.shieldConfig,
-                initialVolume = state.volume,
+                initialVolume = LowkeyAudioEffects.mapVolumeToGain(state.volume, state.audioAntiDistortion),
                 autoPlay = state.youtubeIsPlaying,
                 startSeconds = savedSec,
                 isVideoEnabled = state.youtubeVideoEnabled,
+                dataSaverMode = state.audioDataSaver,
                 isExpanded = state.isPlayerExpanded,
                 dockedBounds = miniCoverRect,
                 jsCommands = viewModel.youtubeJsCommands,
@@ -328,6 +356,25 @@ fun LowkeyAppScreen(
                 onEmbedRestricted = { viewModel.onYouTubeEmbedRestricted() },
                 modifier = Modifier.zIndex(if (state.youtubeVideoEnabled && state.isPlayerExpanded) 2f else if (state.youtubeVideoEnabled) 1f else 0f)
             )
+        }
+
+        AnimatedVisibility(
+            visible = state.activeDetailMix != null,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 16 },
+            exit = fadeOut(tween(140)) + slideOutVertically(tween(150)) { it / 16 },
+            modifier = Modifier.zIndex(2.5f)
+        ) {
+            state.activeDetailMix?.let { rawMix ->
+                val displayMix = state.effectiveMix(rawMix)
+                PlaylistDetailOverlay(
+                    mix = displayMix,
+                    customization = state.customizationFor(rawMix),
+                    tracks = state.activePlaylistTracks,
+                    state = state,
+                    viewModel = viewModel,
+                    onClose = { viewModel.closePlaylistDetail() }
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -419,6 +466,165 @@ fun LowkeyAppScreen(
             }
         )
     }
+
+    val pendingUpdate = state.githubUpdateInfo
+    if (
+        !state.showAppTutorial &&
+        !state.showProfileDialog &&
+        state.showUpdateReminderDialog &&
+        pendingUpdate?.updateAvailable == true
+    ) {
+        val latestLabel = pendingUpdate.latestReleaseTag
+            ?: pendingUpdate.mainVersionName?.let { "v$it" }
+            ?: pendingUpdate.mainCommitSha?.let { "main ($it)" }
+            ?: "New version"
+        val apkAsset = pendingUpdate.apkAsset
+        val hasCachedApk = !state.downloadedUpdateApkPath.isNullOrBlank()
+        AlertDialog(
+            onDismissRequest = {
+                if (state.updateDownloadProgress == null) viewModel.dismissUpdateReminder()
+            },
+            containerColor = LowkeySurface,
+            titleContentColor = LowkeyText,
+            textContentColor = LowkeyMuted,
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = LowkeyLime.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, LowkeyLime),
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Filled.SystemUpdate,
+                                contentDescription = null,
+                                tint = LowkeyLime,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text("Update Available", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Text(
+                            "GitHub · v${state.appVersionName} -> $latestLabel",
+                            color = LowkeyLime,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = pendingUpdate.latestReleaseNotes?.takeIf { it.isNotBlank() }
+                            ?: pendingUpdate.mainCommitMessage?.takeIf { it.isNotBlank() }
+                            ?: "A newer Lowkey build is live on GitHub.",
+                        color = LowkeyText,
+                        fontSize = 13.sp,
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (apkAsset != null) {
+                        val sizeMb = apkAsset.sizeBytes / (1024f * 1024f)
+                        Text(
+                            text = String.format("Package: %s (%.1f MB)", apkAsset.name, sizeMb),
+                            color = LowkeyMuted,
+                            fontSize = 11.sp
+                        )
+                    } else if (!pendingUpdate.mainWebVersion.isNullOrBlank()) {
+                        Text(
+                            text = "Latest GitHub commit includes updates (${pendingUpdate.mainWebVersion}).",
+                            color = LowkeyMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                    state.updateDownloadProgress?.let { progress ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(
+                                progress = { progress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = LowkeyLime,
+                                trackColor = LowkeyCard
+                            )
+                            Text(
+                                text = "Downloading APK… ${(progress * 100f).toInt().coerceIn(0, 100)}%",
+                                color = LowkeyLime,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    if (!state.githubUpdateError.isNullOrBlank()) {
+                        Text(
+                            text = state.githubUpdateError,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 11.sp
+                        )
+                    }
+                    if (state.needsInstallPermission) {
+                        Text(
+                            text = "Allow “Install unknown apps” for Lowkey so the update can install.",
+                            color = LowkeyLime,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (apkAsset != null) {
+                    Button(
+                        onClick = {
+                            if (hasCachedApk && state.needsInstallPermission) {
+                                viewModel.openUnknownSourcesSettings()
+                            } else if (hasCachedApk) {
+                                viewModel.installPendingDownloadedApk()
+                            } else {
+                                viewModel.downloadAndInstallGitHubUpdate()
+                            }
+                        },
+                        enabled = state.updateDownloadProgress == null,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LowkeyLime,
+                            contentColor = LowkeyOnAccent
+                        )
+                    ) {
+                        val actionLabel = when {
+                            state.updateDownloadProgress != null -> "Downloading…"
+                            hasCachedApk && state.needsInstallPermission -> "Allow & Install"
+                            hasCachedApk -> "Install Now"
+                            else -> "Update Now"
+                        }
+                        Text(actionLabel, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            viewModel.dismissUpdateReminder()
+                            viewModel.openGitHubReleasesPage()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LowkeyLime,
+                            contentColor = LowkeyOnAccent
+                        )
+                    ) {
+                        Text("View Releases", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { viewModel.dismissUpdateReminder() },
+                    enabled = state.updateDownloadProgress == null
+                ) {
+                    Text("Later", color = LowkeyMuted)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -426,7 +632,11 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
     val leadMix = state.regionalMoodMixes.firstOrNull()
     val greeting = state.greetingSlot
     val profileInitial = state.displayProfileName.firstOrNull()?.uppercaseChar()?.toString() ?: "J"
-    val accentColor = if (greeting.isNightVibes) Color(0xFFA5B4FC) else LowkeyLime
+    val accentColor = when {
+        greeting.isNightVibes && LowkeyIsLight -> Color(0xFF4338CA)
+        greeting.isNightVibes -> Color(0xFFA5B4FC)
+        else -> LowkeyLime
+    }
     val greetingIcon = when (greeting.mode) {
         GreetingMode.MORNING -> Icons.Filled.LightMode
         GreetingMode.AFTERNOON -> Icons.Filled.LightMode
@@ -440,8 +650,8 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
         state.selectedEra.label
     ).joinToString(" · ")
     val greetingBgColors = when {
+        greeting.isNightVibes && LowkeyIsLight -> listOf(Color(0xFFE7EAFA), LowkeyCard)
         greeting.isNightVibes -> listOf(Color(0xFF171D35), LowkeyCard)
-        LowkeyIsLight -> listOf(LowkeySurface, LowkeyCard)
         else -> listOf(LowkeySurface, LowkeyCard)
     }
 
@@ -456,7 +666,11 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                 color = LowkeyCard,
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (greeting.isNightVibes) Color(0x55A5B4FC) else LowkeyLine
+                    color = when {
+                        greeting.isNightVibes && LowkeyIsLight -> Color(0x444338CA)
+                        greeting.isNightVibes -> Color(0x55A5B4FC)
+                        else -> LowkeyLine
+                    }
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -532,7 +746,7 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                     }
 
                     Icon(
-                        imageVector = Icons.Filled.KeyboardArrowRight,
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = "Edit profile",
                         tint = LowkeyMuted,
                         modifier = Modifier.size(18.dp)
@@ -570,17 +784,18 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
             }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(state.recommendedMixes, key = { "rec:${it.id}" }) { mix ->
+                    items(state.recommendedMixes, key = { "rec:${it.id}" }) { rawMix ->
+                        val mix = state.effectiveMix(rawMix)
                         WebMixCard(
                             mix = mix,
-                            collageUrls = state.collageFor(mix),
-                            isDeleteReady = state.deleteReadyMixId == mix.id,
+                            collageUrls = state.collageFor(rawMix),
+                            isDeleteReady = state.deleteReadyMixId == rawMix.id,
                             onClick = {
                                 if (state.deleteReadyMixId != null) viewModel.markPlaylistDeleteReady(null)
-                                else viewModel.openAndPlayMix(mix, autoPlay = true)
+                                else viewModel.openPlaylistDetail(rawMix)
                             },
-                            onLongPress = { viewModel.markPlaylistDeleteReady(mix.id) },
-                            onDelete = { viewModel.deletePlaylistMix(mix) }
+                            onLongPress = { viewModel.markPlaylistDeleteReady(rawMix.id) },
+                            onDelete = { viewModel.deletePlaylistMix(rawMix) }
                         )
                     }
                 }
@@ -598,17 +813,18 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
         }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(state.regionalMoodMixes, key = { "reg:${it.id}" }) { mix ->
+                items(state.regionalMoodMixes, key = { "reg:${it.id}" }) { rawMix ->
+                    val mix = state.effectiveMix(rawMix)
                     WebMixCard(
                         mix = mix,
-                        collageUrls = state.collageFor(mix),
-                        isDeleteReady = state.deleteReadyMixId == mix.id,
+                        collageUrls = state.collageFor(rawMix),
+                        isDeleteReady = state.deleteReadyMixId == rawMix.id,
                         onClick = {
                             if (state.deleteReadyMixId != null) viewModel.markPlaylistDeleteReady(null)
-                            else viewModel.openAndPlayMix(mix, autoPlay = true)
+                            else viewModel.openPlaylistDetail(rawMix)
                         },
-                        onLongPress = { viewModel.markPlaylistDeleteReady(mix.id) },
-                        onDelete = { viewModel.deletePlaylistMix(mix) }
+                        onLongPress = { viewModel.markPlaylistDeleteReady(rawMix.id) },
+                        onDelete = { viewModel.deletePlaylistMix(rawMix) }
                     )
                 }
             }
@@ -624,17 +840,18 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
             }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(state.pcServerMixes, key = { "pc:${it.id}" }) { mix ->
+                    items(state.pcServerMixes, key = { "pc:${it.id}" }) { rawMix ->
+                        val mix = state.effectiveMix(rawMix)
                         WebMixCard(
                             mix = mix,
-                            collageUrls = state.collageFor(mix),
-                            isDeleteReady = state.deleteReadyMixId == mix.id,
+                            collageUrls = state.collageFor(rawMix),
+                            isDeleteReady = state.deleteReadyMixId == rawMix.id,
                             onClick = {
                                 if (state.deleteReadyMixId != null) viewModel.markPlaylistDeleteReady(null)
-                                else viewModel.openAndPlayMix(mix, autoPlay = true)
+                                else viewModel.openPlaylistDetail(rawMix)
                             },
-                            onLongPress = { viewModel.markPlaylistDeleteReady(mix.id) },
-                            onDelete = { viewModel.deletePlaylistMix(mix) }
+                            onLongPress = { viewModel.markPlaylistDeleteReady(rawMix.id) },
+                            onDelete = { viewModel.deletePlaylistMix(rawMix) }
                         )
                     }
                 }
@@ -681,9 +898,13 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                                 onClick = { viewModel.toggleShuffle() }
                             )
                             WebModePill(
-                                label = if (state.repeatEnabled) "Repeat" else "Repeat",
-                                active = state.repeatEnabled,
-                                icon = Icons.Filled.Repeat,
+                                label = when (state.repeatMode) {
+                                    LowkeyRepeatMode.OFF -> "Repeat"
+                                    LowkeyRepeatMode.ALL -> "Repeat · All"
+                                    LowkeyRepeatMode.ONE -> "Repeat · 1"
+                                },
+                                active = state.repeatMode != LowkeyRepeatMode.OFF,
+                                icon = if (state.repeatMode == LowkeyRepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
                                 onClick = { viewModel.toggleRepeat() }
                             )
                         }
@@ -806,15 +1027,6 @@ private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                         selectedLabelColor = LowkeyLime
                     )
                 )
-                FilterChip(
-                    selected = state.showPreviewResults,
-                    onClick = { viewModel.toggleShowPreviewResults() },
-                    label = { Text("30s preview", fontSize = 12.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = LowkeyLime.copy(alpha = 0.16f),
-                        selectedLabelColor = LowkeyLime
-                    )
-                )
             }
         }
         if (state.searching) {
@@ -880,7 +1092,7 @@ private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                     fontSize = 12.sp
                 )
             }
-            itemsIndexed(state.unifiedSearchResults, key = { _, entry -> entry.keyId }) { idx, entry ->
+            itemsIndexed(state.unifiedSearchResults, key = { idx, entry -> "search:$idx:${entry.keyId}" }) { idx, entry ->
                 when (entry) {
                     is UnifiedSearchEntry.Audio -> {
                         val track = entry.track
@@ -891,11 +1103,9 @@ private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                             isOfflineSaved = saved,
                             isDownloading = state.isDownloadingId(track.id),
                             onPlay = {
-                                viewModel.playUnifiedQueue(
-                                    entries = state.unifiedSearchResults,
-                                    startIndex = idx,
-                                    playlistId = "search-${state.searchQuery}",
-                                    playlistName = "Search: ${state.searchQuery}"
+                                viewModel.playSearchResultWithMix(
+                                    entry = entry,
+                                    searchQuery = state.searchQuery
                                 )
                             },
                             onQueue = { viewModel.addUnifiedToQueue(entry) },
@@ -911,101 +1121,14 @@ private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                                 if (video.isEmbedRestricted) {
                                     viewModel.openRestrictedVideoInBrowser(video)
                                 } else {
-                                    viewModel.playUnifiedQueue(
-                                        entries = state.unifiedSearchResults,
-                                        startIndex = idx,
-                                        playlistId = "search-${state.searchQuery}",
-                                        playlistName = "Search: ${state.searchQuery}"
+                                    viewModel.playSearchResultWithMix(
+                                        entry = entry,
+                                        searchQuery = state.searchQuery
                                     )
                                 }
                             },
                             onQueue = { viewModel.addUnifiedToQueue(entry) }
                         )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DiscoverTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
-    val mixes = remember(state.recommendedMixes, state.regionalMoodMixes) {
-        (state.recommendedMixes + state.regionalMoodMixes).distinctBy { it.id }
-    }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            WebPageHeading(
-                eyebrow = "FIND YOUR NEXT FAVORITE",
-                title = "Discover",
-                subtitle = "A few good things tailored to ${state.selectedLocation.label}, ready when you are."
-            )
-        }
-        item {
-            Surface(
-                shape = RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp, topStart = 4.dp, bottomStart = 4.dp),
-                color = LowkeyLime.copy(alpha = 0.08f),
-                border = BorderStroke(1.dp, LowkeyLine),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Box(
-                        modifier = Modifier
-                            .width(3.dp)
-                            .height(54.dp)
-                            .background(LowkeyLime)
-                    )
-                    Text(
-                        text = "Stream mixes directly via Spotube open providers, watch ad-shielded YouTube, or play audio saved on your device.",
-                        color = LowkeyMuted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                    )
-                }
-            }
-        }
-        items(mixes, key = { "disc:${it.id}" }) { mix ->
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = LowkeySurface,
-                border = BorderStroke(1.dp, LowkeyLine),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { viewModel.openAndPlayMix(mix, autoPlay = true) }
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(58.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                    ) {
-                        PlaylistCollageArt(
-                            collageUrls = state.collageFor(mix),
-                            mix = mix,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(mix.badge, color = LowkeyLime, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        Text(mix.name, color = LowkeyText, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(mix.subtitle, color = LowkeyMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = LowkeyLime,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.PlayArrow, contentDescription = "Play ${mix.name}", tint = LowkeyOnAccent, modifier = Modifier.size(18.dp))
-                        }
                     }
                 }
             }
@@ -1062,7 +1185,7 @@ private fun LibraryTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                     border = BorderStroke(1.dp, LowkeyLine),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { viewModel.openAndPlayMix(mix, autoPlay = true) }
+                        .clickable { viewModel.openPlaylistDetail(mix) }
                 ) {
                     Row(
                         modifier = Modifier.padding(11.dp),
@@ -1100,17 +1223,18 @@ private fun LibraryTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
         }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(state.regionalMoodMixes, key = { "lib:${it.id}" }) { mix ->
+                items(state.regionalMoodMixes, key = { "lib:${it.id}" }) { rawMix ->
+                    val mix = state.effectiveMix(rawMix)
                     WebMixCard(
                         mix = mix,
-                        collageUrls = state.collageFor(mix),
-                        isDeleteReady = state.deleteReadyMixId == mix.id,
+                        collageUrls = state.collageFor(rawMix),
+                        isDeleteReady = state.deleteReadyMixId == rawMix.id,
                         onClick = {
                             if (state.deleteReadyMixId != null) viewModel.markPlaylistDeleteReady(null)
-                            else viewModel.openAndPlayMix(mix, autoPlay = true)
+                            else viewModel.openPlaylistDetail(rawMix)
                         },
-                        onLongPress = { viewModel.markPlaylistDeleteReady(mix.id) },
-                        onDelete = { viewModel.deletePlaylistMix(mix) }
+                        onLongPress = { viewModel.markPlaylistDeleteReady(rawMix.id) },
+                        onDelete = { viewModel.deletePlaylistMix(rawMix) }
                     )
                 }
             }
@@ -1178,11 +1302,13 @@ private fun LibraryTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LocalTab(
     state: LowkeyUiState,
     viewModel: LowkeyViewModel,
-    onPickLocalAudio: () -> Unit
+    onPickLocalAudio: () -> Unit,
+    onPickLocalFolder: () -> Unit
 ) {
     var localQuery by remember { mutableStateOf("") }
     var showStreamDialog by remember { mutableStateOf(false) }
@@ -1230,7 +1356,7 @@ private fun LocalTab(
                 onValueChange = { localQuery = it },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
-                placeholder = { Text("Search local library (files, offline downloads, streams)…", color = LowkeyMuted, fontSize = 12.sp) },
+                placeholder = { Text("Search local library (files, folders, offline)…", color = LowkeyMuted, fontSize = 12.sp) },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = LowkeyMuted) },
                 trailingIcon = {
                     if (localQuery.isNotEmpty()) {
@@ -1251,13 +1377,32 @@ private fun LocalTab(
             )
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Button(
-                    onClick = onPickLocalAudio,
+                    onClick = onPickLocalFolder,
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = LowkeyLime, contentColor = LowkeyOnAccent)
                 ) {
-                    Text("+ Add audio files", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Icon(Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Add folder", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = LowkeyCard,
+                    border = BorderStroke(1.dp, LowkeyLine),
+                    modifier = Modifier.clickable { onPickLocalAudio() }
+                ) {
+                    Text(
+                        text = "+ Add files",
+                        color = LowkeyText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
                 }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -1272,6 +1417,92 @@ private fun LocalTab(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     )
+                }
+            }
+        }
+        if (state.scanningFolders) {
+            item {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(999.dp)),
+                    color = LowkeyLime,
+                    trackColor = LowkeyCard
+                )
+            }
+        }
+        if (state.localFolders.isNotEmpty()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = LowkeySurface,
+                    border = BorderStroke(1.dp, LowkeyLine),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "LINKED FOLDERS (${state.localFolders.size})",
+                                color = LowkeyMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp
+                            )
+                            TextButton(
+                                onClick = { viewModel.rescanLocalFolders() },
+                                enabled = !state.scanningFolders,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Rescan", color = LowkeyLime, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        state.localFolders.forEach { folder ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = LowkeyCard,
+                                border = BorderStroke(1.dp, LowkeyLine),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.Folder, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = folder.displayName,
+                                            color = LowkeyText,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${folder.trackCount} ${if (folder.trackCount == 1) "audio file" else "audio files"}",
+                                            color = LowkeyMuted,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.removeLocalFolder(folder) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Remove ${folder.displayName}", tint = LowkeyMuted, modifier = Modifier.size(15.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1363,7 +1594,13 @@ private fun SettingsTab(
     val profileInitial = state.displayProfileName.firstOrNull()?.uppercaseChar()?.toString() ?: "J"
 
     var shieldExpanded by remember { mutableStateOf(false) }
-    var updatesExpanded by remember { mutableStateOf(false) }
+    var audioQualityExpanded by remember { mutableStateOf(false) }
+    var updatesExpanded by remember { mutableStateOf(state.githubUpdateInfo?.updateAvailable == true) }
+    LaunchedEffect(state.githubUpdateInfo?.updateAvailable) {
+        if (state.githubUpdateInfo?.updateAvailable == true) {
+            updatesExpanded = true
+        }
+    }
     var appearanceExpanded by remember { mutableStateOf(false) }
     var profileExpanded by remember { mutableStateOf(false) }
     var regionExpanded by remember { mutableStateOf(false) }
@@ -1470,6 +1707,70 @@ private fun SettingsTab(
 
         item {
             WebSettingsAccordionCard(
+                eyebrow = "SOUND & CLARITY",
+                title = "Audio Quality & EQ",
+                statusText = "${state.audioSoundProfile.label} · ${if (state.audioAntiDistortion) "Limiter ON" else "Limiter OFF"}${if (state.audioDataSaver) " · Data Saver" else " · Full quality"}",
+                leadingBadge = {
+                    Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.MusicNote, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                },
+                expanded = audioQualityExpanded,
+                onToggleExpand = { audioQualityExpanded = !audioQualityExpanded }
+            ) {
+                Text(
+                    text = "Sound profile applies bass warmth, harshness taming, and pre-amp headroom to Local & Open Audio playback (API 28+ DynamicsProcessing with safe Equalizer fallback on API 24–27).",
+                    color = LowkeyMuted,
+                    fontSize = 11.sp
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AudioSoundProfile.entries.forEach { preset ->
+                        val selected = state.audioSoundProfile == preset
+                        FilterChip(
+                            selected = selected,
+                            onClick = { viewModel.setAudioSoundProfile(preset) },
+                            label = {
+                                Text(
+                                    text = preset.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = LowkeyLime.copy(alpha = 0.16f),
+                                selectedLabelColor = LowkeyLime
+                            )
+                        )
+                    }
+                }
+                Text(
+                    text = state.audioSoundProfile.description,
+                    color = LowkeyLime,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                ShieldLayerRow(
+                    title = "Anti-Distortion Limiter",
+                    subtitle = "Adds -1.5 dB headroom + perceptual volume taper to prevent harsh clipping at 100%",
+                    checked = state.audioAntiDistortion,
+                    onToggle = { viewModel.toggleAudioAntiDistortion(!state.audioAntiDistortion) }
+                )
+                ShieldLayerRow(
+                    title = "Audio Data Saver",
+                    subtitle = "OFF (default) keeps higher YouTube audio bitrate in audio-only mode; ON caps to tiny/small",
+                    checked = state.audioDataSaver,
+                    onToggle = { viewModel.toggleAudioDataSaver(!state.audioDataSaver) }
+                )
+            }
+        }
+
+        item {
+            WebSettingsAccordionCard(
                 eyebrow = "",
                 title = "Lowkey Shield",
                 statusText = if (state.shieldConfig.shieldsEnabled) {
@@ -1569,7 +1870,10 @@ private fun SettingsTab(
             WebSettingsAccordionCard(
                 eyebrow = "LOCATION & TASTE",
                 title = "Region & Audio Preferences",
-                statusText = "${state.selectedLocation.label} · ${state.selectedEra.label}",
+                statusText = buildString {
+                    append("${state.selectedLocation.label} · ${state.selectedEra.label}")
+                    if (state.preferOpenAudioGapless) append(" · Gapless")
+                },
                 leadingBadge = {
                     Surface(shape = CircleShape, color = LowkeySurface, border = BorderStroke(1.dp, LowkeyLine), modifier = Modifier.size(36.dp)) {
                         Box(contentAlignment = Alignment.Center) {
@@ -1612,6 +1916,13 @@ private fun SettingsTab(
                         )
                     }
                 }
+                Text("AUDIO ENGINE", color = LowkeyMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                ShieldLayerRow(
+                    title = "Prefer Open-Audio Gapless Engine",
+                    subtitle = "In Audio-Only mode, routes matching tracks through native Media3 ExoPlayer when full-length open audio is available",
+                    checked = state.preferOpenAudioGapless,
+                    onToggle = { viewModel.togglePreferOpenAudioGapless() }
+                )
             }
         }
 
@@ -1755,6 +2066,26 @@ private fun SettingsTab(
                             }
                         }
                     }
+                }
+
+                HorizontalDivider(thickness = 1.dp, color = LowkeyLine)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Automatic Update Reminder", color = LowkeyText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text(
+                            "Auto-check GitHub at launch, resume & every 30 min and remind once per new version.",
+                            color = LowkeyMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = state.autoUpdateRemindersEnabled,
+                        onCheckedChange = { viewModel.toggleAutoUpdateReminders(it) }
+                    )
                 }
 
                 if (state.updateDownloadProgress != null) {
@@ -1934,6 +2265,7 @@ private fun ShieldLayerRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .clickable(onClick = onToggle)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -2003,11 +2335,13 @@ private class NonInteractivePlayerWebView(context: Context) : WebView(context) {
 private fun UnifiedYouTubeWebViewStage(
     video: YouTubeItem,
     nextPreloadVideo: YouTubeItem?,
+    shouldPreCueShadow: Boolean,
     shieldConfig: ShieldConfig,
     initialVolume: Float,
     autoPlay: Boolean = true,
     startSeconds: Int = 0,
     isVideoEnabled: Boolean,
+    dataSaverMode: Boolean = false,
     isExpanded: Boolean,
     dockedBounds: Rect?,
     jsCommands: SharedFlow<String>,
@@ -2027,6 +2361,7 @@ private fun UnifiedYouTubeWebViewStage(
     val latestConfig by rememberUpdatedState(shieldConfig)
     val latestVolume by rememberUpdatedState(initialVolume)
     val latestVideoEnabled by rememberUpdatedState(isVideoEnabled)
+    val latestDataSaver by rememberUpdatedState(dataSaverMode)
     val latestOnBlocked by rememberUpdatedState(onRequestBlocked)
     val latestOnProgress by rememberUpdatedState(onProgress)
     val latestOnEnded by rememberUpdatedState(onEnded)
@@ -2038,6 +2373,9 @@ private fun UnifiedYouTubeWebViewStage(
     var activeSlot by remember { mutableIntStateOf(0) }
     val latestActiveSlot by rememberUpdatedState(activeSlot)
     var mountedDeckSignal by remember { mutableIntStateOf(0) }
+    var shadowReadyVideoId by remember { mutableStateOf<String?>(null) }
+    var shadowSponsorCache by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var lastPreCuedVideoId by remember { mutableStateOf<String?>(null) }
 
     val isEmulatorDevice = remember {
         Build.HARDWARE.contains("ranchu", ignoreCase = true) ||
@@ -2047,7 +2385,7 @@ private fun UnifiedYouTubeWebViewStage(
             Build.MODEL.contains("sdk_gphone", ignoreCase = true)
     }
 
-    LaunchedEffect(activeSlot, jsCommands, mountedDeckSignal) {
+    LaunchedEffect(jsCommands, mountedDeckSignal) {
         jsCommands.collect { script ->
             if (!script.startsWith("__LOAD_URL__:")) {
                 deckRefs[latestActiveSlot]?.evaluateJavascript(script, null)
@@ -2070,6 +2408,13 @@ private fun UnifiedYouTubeWebViewStage(
                 previousHandler = docHandlers[slot],
                 includeEmbedChromeMask = true
             )
+            val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(
+                preferH264 = isEmulatorDevice,
+                disableAv1Only = !isVideoEnabled
+            )
+            if (codecJs.isNotBlank()) {
+                wv.evaluateJavascript(codecJs, null)
+            }
             val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(shieldConfig)
             if (shieldJs.isNotBlank()) {
                 wv.evaluateJavascript(shieldJs, null)
@@ -2097,6 +2442,7 @@ private fun UnifiedYouTubeWebViewStage(
         val otherSlot = 1 - curSlot
         val prewarmedWv = if (deckCount > 1) deckRefs[otherSlot] else null
         if (prewarmedWv != null && deckVideoIds[otherSlot] == video.videoId) {
+            Log.d("LowkeyYT", "Pre-warm HIT deck=$otherSlot vid=${video.videoId}")
             // 0 ms track switch: mute/pause old slot, promote shadow slot with smooth fade-in.
             curWv.evaluateJavascript(
                 "window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(true); window.__lowkeyControl && window.__lowkeyControl('pause');",
@@ -2105,8 +2451,14 @@ private fun UnifiedYouTubeWebViewStage(
             activeSlot = otherSlot
             val seekJs = if (startSeconds > 0) "window.__lowkeyControl && window.__lowkeyControl('seek', $startSeconds);" else ""
             val playCmd = if (autoPlay) "play" else "pause"
+            val sponsorJs = shadowSponsorCache
+                ?.takeIf { it.first == video.videoId && latestConfig.shieldsEnabled && latestConfig.skipSponsorSegments }
+                ?.second
+                ?.let { "window.__lowkeySetSkipSegments && window.__lowkeySetSkipSegments($it);" }
+                .orEmpty()
             val promoteJs = """
                 $seekJs
+                $sponsorJs
                 window.__lowkeySetAudioOnly && window.__lowkeySetAudioOnly(${!latestVideoEnabled});
                 window.__lowkeyControl && window.__lowkeyControl('volume', $latestVolume);
                 window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(${!autoPlay});
@@ -2114,6 +2466,7 @@ private fun UnifiedYouTubeWebViewStage(
             """.trimIndent()
             prewarmedWv.evaluateJavascript(promoteJs, null)
         } else {
+            Log.d("LowkeyYT", "Pre-warm MISS curDeck=$curSlot vid=${video.videoId} (warmed=${deckVideoIds[otherSlot]})")
             deckVideoIds[curSlot] = video.videoId
             curWv.evaluateJavascript(
                 "window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(false);",
@@ -2129,27 +2482,56 @@ private fun UnifiedYouTubeWebViewStage(
         }
     }
 
-    // Shadow pre-warming: silently warms next queued YouTube track after active playback settles.
-    LaunchedEffect(activeSlot, video.videoId, nextPreloadVideo?.videoId, mountedDeckSignal) {
+    // Shadow pre-warming + SponsorBlock pre-fetch: silently prepares next queued track on Deck B.
+    LaunchedEffect(activeSlot, video.videoId, nextPreloadVideo?.videoId, mountedDeckSignal, shieldConfig.shieldsEnabled, shieldConfig.skipSponsorSegments) {
         if (deckCount < 2) return@LaunchedEffect
         val targetNext = nextPreloadVideo ?: return@LaunchedEffect
         if (targetNext.videoId == video.videoId) return@LaunchedEffect
         delay(3_000L)
         val shadowSlot = 1 - activeSlot
         val shadowWv = deckRefs[shadowSlot] ?: return@LaunchedEffect
-        if (deckVideoIds[shadowSlot] == targetNext.videoId) return@LaunchedEffect
-        deckVideoIds[shadowSlot] = targetNext.videoId
-        val warmUrl = LowkeyShieldEngine.buildEmbedUrl(
-            videoId = targetNext.videoId,
-            config = latestConfig,
-            autoPlay = false,
-            startSeconds = 0
-        )
-        shadowWv.evaluateJavascript(
-            "window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(true);",
-            null
-        )
-        shadowWv.loadUrl(warmUrl, mapOf("Referer" to LowkeyShieldEngine.EMBED_REFERER))
+        if (deckVideoIds[shadowSlot] != targetNext.videoId) {
+            deckVideoIds[shadowSlot] = targetNext.videoId
+            shadowReadyVideoId = null
+            lastPreCuedVideoId = null
+            val warmUrl = LowkeyShieldEngine.buildEmbedUrl(
+                videoId = targetNext.videoId,
+                config = latestConfig,
+                autoPlay = false,
+                startSeconds = 0
+            )
+            shadowWv.evaluateJavascript(
+                "window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(true);",
+                null
+            )
+            shadowWv.loadUrl(warmUrl, mapOf("Referer" to LowkeyShieldEngine.EMBED_REFERER))
+        }
+        if (latestConfig.shieldsEnabled && latestConfig.skipSponsorSegments) {
+            val segments = SponsorBlockRepository.fetchSkipSegments(targetNext.videoId)
+            val payload = SponsorBlockRepository.toJsArrayString(segments)
+            shadowSponsorCache = targetNext.videoId to payload
+            if (deckVideoIds[shadowSlot] == targetNext.videoId) {
+                shadowWv.evaluateJavascript(
+                    "window.__lowkeySetSkipSegments && window.__lowkeySetSkipSegments($payload);",
+                    null
+                )
+            }
+        } else {
+            shadowSponsorCache = targetNext.videoId to "[]"
+        }
+    }
+
+    // v1.3.5: End-of-track muted buffer pre-cue (~1s decode/buffer fill, pauses cleanly at t=0).
+    LaunchedEffect(shouldPreCueShadow, activeSlot, nextPreloadVideo?.videoId, shadowReadyVideoId) {
+        if (deckCount < 2 || !shouldPreCueShadow) return@LaunchedEffect
+        val targetNext = nextPreloadVideo ?: return@LaunchedEffect
+        val shadowSlot = 1 - activeSlot
+        val shadowWv = deckRefs[shadowSlot] ?: return@LaunchedEffect
+        if (deckVideoIds[shadowSlot] != targetNext.videoId || shadowReadyVideoId != targetNext.videoId) return@LaunchedEffect
+        if (lastPreCuedVideoId == targetNext.videoId) return@LaunchedEffect
+        lastPreCuedVideoId = targetNext.videoId
+        Log.d("LowkeyYT", "Shadow pre-cue vid=${targetNext.videoId} on deck=$shadowSlot")
+        shadowWv.evaluateJavascript("window.__lowkeyPreCueShadow && window.__lowkeyPreCueShadow();", null)
     }
 
     val activeStageModifier = if (!isVideoEnabled) {
@@ -2173,7 +2555,12 @@ private fun UnifiedYouTubeWebViewStage(
     }
 
     LaunchedEffect(activeSlot, isExpanded, isVideoEnabled, dockedBounds) {
-        deckRefs[activeSlot]?.requestLayout()
+        val wv = deckRefs[activeSlot]
+        wv?.requestLayout()
+        if (isVideoEnabled && wv != null) {
+            delay(120L)
+            wv.evaluateJavascript("window.__lowkeyUpgradeHd && window.__lowkeyUpgradeHd(false);", null)
+        }
     }
 
     for (slot in 0 until deckCount) {
@@ -2284,13 +2671,10 @@ private fun UnifiedYouTubeWebViewStage(
                                     view: WebView?,
                                     request: WebResourceRequest?
                                 ): Boolean {
-                                    val url = request?.url?.toString().orEmpty()
-                                    return !(url.contains("/embed/") && (url.contains("youtube.com") || url.contains("youtube-nocookie.com")))
+                                    return !LowkeyShieldEngine.isSafeEmbedUrl(request?.url?.toString())
                                 }
 
-                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                    super.onPageStarted(view, url, favicon)
-                                    val isShadow = slot != latestActiveSlot
+                                private fun injectDeckScripts(view: WebView?, isShadow: Boolean) {
                                     val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(
                                         preferH264 = isEmulatorDevice,
                                         disableAv1Only = !latestVideoEnabled
@@ -2302,30 +2686,36 @@ private fun UnifiedYouTubeWebViewStage(
                                         LowkeyShieldEngine.buildChromeFreePlayerBridgeScript(
                                             initialVolume = latestVolume,
                                             startPaused = isShadow,
-                                            audioOnlyMode = !latestVideoEnabled
+                                            audioOnlyMode = !latestVideoEnabled,
+                                            dataSaverMode = latestDataSaver
                                         ),
                                         null
                                     )
+                                }
+
+                                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                    super.onPageStarted(view, url, favicon)
+                                    injectDeckScripts(view, slot != latestActiveSlot)
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
                                     val isShadow = slot != latestActiveSlot
-                                    val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(
-                                        preferH264 = isEmulatorDevice,
-                                        disableAv1Only = !latestVideoEnabled
-                                    )
-                                    if (codecJs.isNotBlank()) view?.evaluateJavascript(codecJs, null)
-                                    val shieldJs = LowkeyShieldEngine.buildShieldInjectionScript(latestConfig)
-                                    if (shieldJs.isNotBlank()) view?.evaluateJavascript(shieldJs, null)
-                                    view?.evaluateJavascript(
-                                        LowkeyShieldEngine.buildChromeFreePlayerBridgeScript(
-                                            initialVolume = latestVolume,
-                                            startPaused = isShadow,
-                                            audioOnlyMode = !latestVideoEnabled
-                                        ),
-                                        null
-                                    )
+                                    injectDeckScripts(view, isShadow)
+                                    if (isShadow) {
+                                        val vid = deckVideoIds[slot]
+                                        if (vid != null) {
+                                            view?.post {
+                                                if (slot != latestActiveSlot && deckVideoIds[slot] == vid) {
+                                                    shadowReadyVideoId = vid
+                                                }
+                                            }
+                                            val cached = shadowSponsorCache?.takeIf { it.first == vid }?.second
+                                            if (!cached.isNullOrBlank() && latestConfig.shieldsEnabled && latestConfig.skipSponsorSegments) {
+                                                view?.evaluateJavascript("window.__lowkeySetSkipSegments && window.__lowkeySetSkipSegments($cached);", null)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             docHandlers[slot] = installDocumentStartShield(

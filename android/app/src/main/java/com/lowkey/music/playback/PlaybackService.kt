@@ -71,6 +71,9 @@ class PlaybackService : MediaSessionService() {
     @Volatile
     private var currentPreloadIndex: Int = C.INDEX_UNSET
     private var userVolume: Float = 0.85f
+    private var audioSoundProfile: AudioSoundProfile = AudioSoundProfile.BALANCED
+    private var audioAntiDistortion: Boolean = true
+    private val audioEffectController = LowkeyAudioEffectController()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeVolumeRampRunnable: Runnable? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -80,6 +83,9 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         prefs = LowkeyPreferences(this)
         userVolume = prefs.volume.coerceIn(0f, 1f)
+        audioSoundProfile = AudioSoundProfile.fromId(prefs.audioSoundProfileId)
+        audioAntiDistortion = prefs.audioAntiDistortion
+        audioEffectController.update(audioSoundProfile, audioAntiDistortion)
 
         audioFocusCoordinator = AudioFocusCoordinator(
             context = this,
@@ -88,8 +94,8 @@ class PlaybackService : MediaSessionService() {
                     mainHandler.post {
                         when (owner) {
                             FocusOwner.EXOPLAYER -> {
-                                val target = (userVolume * duckFactor).coerceIn(0f, 1f)
-                                smoothRampExoVolume(target, durationMs = 36L)
+                                val target = LowkeyAudioEffects.mapVolumeToGain(userVolume, audioAntiDistortion) * duckFactor
+                                smoothRampExoVolume(target.coerceIn(0f, 1f), durationMs = 36L)
                             }
                             FocusOwner.YOUTUBE -> {
                                 dispatchRemoteCommand("duck", seekMs = (duckFactor * 1000f).toLong())
@@ -120,7 +126,8 @@ class PlaybackService : MediaSessionService() {
                         when (owner) {
                             FocusOwner.EXOPLAYER -> {
                                 if (::unifiedPlayer.isInitialized && !unifiedPlayer.isYouTubeMode) {
-                                    smoothRampExoVolume(userVolume, durationMs = 32L)
+                                    val target = LowkeyAudioEffects.mapVolumeToGain(userVolume, audioAntiDistortion)
+                                    smoothRampExoVolume(target, durationMs = 32L)
                                     exoPlayer.play()
                                 }
                             }
@@ -150,6 +157,10 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         mediaSourceFactory = DefaultMediaSourceFactory(MediaCacheProvider.createDataSourceFactory(this))
+        // Pre-warm SimpleCache off the main thread so service startup never blocks on SQLite/disk scan.
+        serviceScope.launch {
+            runCatching { MediaCacheProvider.getCache(applicationContext) }
+        }
 
         val preloadControl = TargetPreloadStatusControl<Int> { rankingIndex ->
             val cur = currentPreloadIndex
@@ -179,8 +190,13 @@ class PlaybackService : MediaSessionService() {
                 .setHandleAudioBecomingNoisy(true)
         ).apply {
             setWakeMode(C.WAKE_MODE_NETWORK)
-            volume = userVolume
+            volume = LowkeyAudioEffects.mapVolumeToGain(userVolume, audioAntiDistortion)
+            audioEffectController.attachToSession(audioSessionId)
             addListener(object : Player.Listener {
+                override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                    audioEffectController.attachToSession(audioSessionId)
+                }
+
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                     syncPreloadIndexFromPlayer()
                     if (!unifiedPlayer.isYouTubeMode) persistCurrentSnapshot()
@@ -237,6 +253,7 @@ class PlaybackService : MediaSessionService() {
                         .buildUpon()
                         .add(SessionCommand(CMD_SYNC_YOUTUBE, Bundle.EMPTY))
                         .add(SessionCommand(CMD_CLEAR_YOUTUBE, Bundle.EMPTY))
+                        .add(SessionCommand(CMD_SYNC_AUDIO_SETTINGS, Bundle.EMPTY))
                         .build()
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(sessionCommands)
@@ -256,6 +273,18 @@ class PlaybackService : MediaSessionService() {
                         }
                         CMD_CLEAR_YOUTUBE -> {
                             handleClearYouTube()
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        CMD_SYNC_AUDIO_SETTINGS -> {
+                            val nextProfile = AudioSoundProfile.fromId(args.getString(EXTRA_AUDIO_PROFILE_ID))
+                            val nextAntiDist = args.getBoolean(EXTRA_AUDIO_ANTI_DISTORTION, audioAntiDistortion)
+                            audioSoundProfile = nextProfile
+                            audioAntiDistortion = nextAntiDist
+                            audioEffectController.update(nextProfile, nextAntiDist)
+                            if (::exoPlayer.isInitialized && !unifiedPlayer.isYouTubeMode) {
+                                val target = LowkeyAudioEffects.mapVolumeToGain(userVolume, audioAntiDistortion) * audioFocusCoordinator.duckFactor
+                                smoothRampExoVolume(target.coerceIn(0f, 1f), durationMs = 24L)
+                            }
                             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                         }
                     }
@@ -422,6 +451,7 @@ class PlaybackService : MediaSessionService() {
         updateWakeLock(false)
         activeVolumeRampRunnable?.let { mainHandler.removeCallbacks(it) }
         activeVolumeRampRunnable = null
+        audioEffectController.release()
         audioFocusCoordinator.release()
         mediaSession?.run {
             exoPlayer.release()
@@ -717,7 +747,21 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun getAvailableCommands(): Player.Commands {
-            if (!isYouTubeMode) return super.getAvailableCommands()
+            if (!isYouTubeMode) {
+                val base = super.getAvailableCommands()
+                return if (delegate.repeatMode == Player.REPEAT_MODE_OFF && delegate.mediaItemCount <= 1) {
+                    base.buildUpon()
+                        .addAll(
+                            Player.COMMAND_SEEK_TO_PREVIOUS,
+                            Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                            Player.COMMAND_SEEK_TO_NEXT,
+                            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
+                        )
+                        .build()
+                } else {
+                    base
+                }
+            }
             return Player.Commands.Builder()
                 .addAll(
                     Player.COMMAND_PLAY_PAUSE,
@@ -759,8 +803,12 @@ class PlaybackService : MediaSessionService() {
         override fun getPlaybackParameters(): PlaybackParameters =
             if (isYouTubeMode) PlaybackParameters.DEFAULT else super.getPlaybackParameters()
 
-        override fun hasPreviousMediaItem(): Boolean = if (isYouTubeMode) true else super.hasPreviousMediaItem()
-        override fun hasNextMediaItem(): Boolean = if (isYouTubeMode) true else super.hasNextMediaItem()
+        override fun hasPreviousMediaItem(): Boolean =
+            if (isYouTubeMode || (delegate.repeatMode == Player.REPEAT_MODE_OFF && delegate.mediaItemCount <= 1)) true
+            else super.hasPreviousMediaItem()
+        override fun hasNextMediaItem(): Boolean =
+            if (isYouTubeMode || (delegate.repeatMode == Player.REPEAT_MODE_OFF && delegate.mediaItemCount <= 1)) true
+            else super.hasNextMediaItem()
 
         override fun setMediaItems(
             mediaItems: List<MediaItem>,
@@ -812,11 +860,12 @@ class PlaybackService : MediaSessionService() {
             val clamped = volume.coerceIn(0f, 1f)
             userVolume = clamped
             prefs.volume = clamped
+            val mappedGain = LowkeyAudioEffects.mapVolumeToGain(clamped, audioAntiDistortion)
             if (isYouTubeMode) {
-                val effective = (clamped * audioFocusCoordinator.duckFactor).coerceIn(0f, 1f)
+                val effective = (mappedGain * audioFocusCoordinator.duckFactor).coerceIn(0f, 1f)
                 dispatchRemoteCommand("volume", seekMs = (effective * 1000f).toLong())
             } else {
-                smoothRampExoVolume(clamped * audioFocusCoordinator.duckFactor, durationMs = 28L)
+                smoothRampExoVolume(mappedGain * audioFocusCoordinator.duckFactor, durationMs = 28L)
             }
         }
 
@@ -864,7 +913,7 @@ class PlaybackService : MediaSessionService() {
                 mediaSession?.let { onUpdateNotification(it, true) }
             } else {
                 audioFocusCoordinator.requestFocusFor(FocusOwner.EXOPLAYER)
-                val targetVol = (userVolume * audioFocusCoordinator.duckFactor).coerceIn(0f, 1f)
+                val targetVol = (LowkeyAudioEffects.mapVolumeToGain(userVolume, audioAntiDistortion) * audioFocusCoordinator.duckFactor).coerceIn(0f, 1f)
                 smoothRampExoVolume(targetVol, durationMs = 24L)
                 super.play()
             }
@@ -893,7 +942,7 @@ class PlaybackService : MediaSessionService() {
             } else {
                 if (playWhenReady) {
                     audioFocusCoordinator.requestFocusFor(FocusOwner.EXOPLAYER)
-                    val targetVol = (userVolume * audioFocusCoordinator.duckFactor).coerceIn(0f, 1f)
+                    val targetVol = (LowkeyAudioEffects.mapVolumeToGain(userVolume, audioAntiDistortion) * audioFocusCoordinator.duckFactor).coerceIn(0f, 1f)
                     smoothRampExoVolume(targetVol, durationMs = 24L)
                 } else {
                     audioFocusCoordinator.abandonIfOwner(FocusOwner.EXOPLAYER)
@@ -926,19 +975,35 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun seekToNext() {
-            if (isYouTubeMode) dispatchRemoteCommand("next") else super.seekToNext()
+            if (isYouTubeMode || (delegate.repeatMode == Player.REPEAT_MODE_OFF && delegate.mediaItemCount <= 1)) {
+                dispatchRemoteCommand("next")
+            } else {
+                super.seekToNext()
+            }
         }
 
         override fun seekToNextMediaItem() {
-            if (isYouTubeMode) dispatchRemoteCommand("next") else super.seekToNextMediaItem()
+            if (isYouTubeMode || (delegate.repeatMode == Player.REPEAT_MODE_OFF && delegate.mediaItemCount <= 1)) {
+                dispatchRemoteCommand("next")
+            } else {
+                super.seekToNextMediaItem()
+            }
         }
 
         override fun seekToPrevious() {
-            if (isYouTubeMode) dispatchRemoteCommand("prev") else super.seekToPrevious()
+            if (isYouTubeMode || (delegate.repeatMode == Player.REPEAT_MODE_OFF && delegate.mediaItemCount <= 1)) {
+                dispatchRemoteCommand("prev")
+            } else {
+                super.seekToPrevious()
+            }
         }
 
         override fun seekToPreviousMediaItem() {
-            if (isYouTubeMode) dispatchRemoteCommand("prev") else super.seekToPreviousMediaItem()
+            if (isYouTubeMode || (delegate.repeatMode == Player.REPEAT_MODE_OFF && delegate.mediaItemCount <= 1)) {
+                dispatchRemoteCommand("prev")
+            } else {
+                super.seekToPreviousMediaItem()
+            }
         }
     }
 
@@ -956,6 +1021,9 @@ class PlaybackService : MediaSessionService() {
         const val CHANNEL_ID = "lowkey_media_playback"
         const val CMD_SYNC_YOUTUBE = "com.lowkey.music.cmd.SYNC_YOUTUBE"
         const val CMD_CLEAR_YOUTUBE = "com.lowkey.music.cmd.CLEAR_YOUTUBE"
+        const val CMD_SYNC_AUDIO_SETTINGS = "com.lowkey.music.cmd.SYNC_AUDIO_SETTINGS"
+        const val EXTRA_AUDIO_PROFILE_ID = "lowkey_audio_profile_id"
+        const val EXTRA_AUDIO_ANTI_DISTORTION = "lowkey_audio_anti_distortion"
         const val ACTION_SYNC_YOUTUBE = "com.lowkey.music.action.SYNC_YOUTUBE"
         const val ACTION_CLEAR_YOUTUBE = "com.lowkey.music.action.CLEAR_YOUTUBE"
         const val ACTION_YOUTUBE_CONTROL_BTN = "com.lowkey.music.action.YOUTUBE_CONTROL_BTN"

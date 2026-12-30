@@ -1,6 +1,7 @@
 package com.lowkey.music
 
 import com.lowkey.music.data.GitHubUpdateChecker
+import com.lowkey.music.data.GitHubUpdateInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -106,5 +107,47 @@ class GitHubUpdateParserTest {
         assertEquals("app-debug.apk", parsed?.apkAsset?.name)
         assertEquals(12345678L, parsed?.apkAsset?.sizeBytes)
         assertTrue(parsed?.isPrerelease == true)
+    }
+
+    @Test
+    fun automaticUpdateReminderDeduplicatesDismissedVersionsAndTriggersOnNewerRelease() {
+        val releaseUpdate = GitHubUpdateInfo(
+            currentVersionName = "1.4.0",
+            currentVersionCode = 10,
+            latestReleaseTag = "v1.4.1",
+            updateAvailable = true,
+            updateSource = "release"
+        )
+        val releaseKey = GitHubUpdateChecker.updateIdentityKey(releaseUpdate)
+        assertEquals("release:v1.4.1", releaseKey)
+        assertTrue(GitHubUpdateChecker.shouldPromptAutomaticReminder(releaseUpdate, "", autoRemindersEnabled = true))
+        assertFalse(GitHubUpdateChecker.shouldPromptAutomaticReminder(releaseUpdate, releaseKey, autoRemindersEnabled = true))
+        assertFalse(GitHubUpdateChecker.shouldPromptAutomaticReminder(releaseUpdate, "", autoRemindersEnabled = false))
+
+        val nextRelease = releaseUpdate.copy(latestReleaseTag = "v1.4.2")
+        assertTrue(GitHubUpdateChecker.shouldPromptAutomaticReminder(nextRelease, releaseKey, autoRemindersEnabled = true))
+
+        val mainUpdate = GitHubUpdateInfo(
+            currentVersionName = "1.4.0",
+            currentVersionCode = 10,
+            mainVersionName = "1.4.1",
+            mainVersionCode = 11,
+            mainCommitSha = "abc1234",
+            updateAvailable = true,
+            updateSource = "main"
+        )
+        val mainKey = GitHubUpdateChecker.updateIdentityKey(mainUpdate)
+        assertEquals("main:11:1.4.1", mainKey)
+        assertFalse(
+            GitHubUpdateChecker.shouldPromptAutomaticReminder(
+                mainUpdate.copy(mainCommitSha = "def5678"),
+                mainKey,
+                autoRemindersEnabled = true
+            )
+        )
+
+        val upToDate = releaseUpdate.copy(updateAvailable = false, updateSource = "none")
+        assertEquals("", GitHubUpdateChecker.updateIdentityKey(upToDate))
+        assertFalse(GitHubUpdateChecker.shouldPromptAutomaticReminder(upToDate, "", autoRemindersEnabled = true))
     }
 }

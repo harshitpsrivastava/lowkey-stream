@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/harshitpsrivastava/lowkey-stream/releases">
-    <img src="https://img.shields.io/badge/Android-v1.3.4%20(Build%209)-c9ef77?style=for-the-badge&logo=android&logoColor=10110f" alt="Android v1.3.4" />
+    <img src="https://img.shields.io/badge/Android-v1.4.0%20(Build%2010)-c9ef77?style=for-the-badge&logo=android&logoColor=10110f" alt="Android v1.4.0" />
   </a>
   <a href="#web-pwa--python-server">
     <img src="https://img.shields.io/badge/Web%20PWA-v119-141d19?style=for-the-badge&logo=googlechrome&logoColor=c9ef77" alt="Web PWA v119" />
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="downloads/lowkey-v1.3.4.apk">Download Android APK (v1.3.4)</a>
+  <a href="downloads/lowkey-v1.4.0.apk">Download Android APK (v1.4.0)</a>
   &nbsp;&middot;&nbsp;
   <a href="https://github.com/harshitpsrivastava/lowkey-stream/releases">GitHub Releases</a>
   &nbsp;&middot;&nbsp;
@@ -34,7 +34,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/hero-showcase.png" width="100%" alt="Lowkey Android v1.3.4 showcase across Home, Search, Expanded Player, and Settings" />
+  <img src="docs/screenshots/hero-showcase.png" width="100%" alt="Lowkey Android showcase across Home, Search, Expanded Player, and Settings" />
 </p>
 
 Lowkey brings Creative Commons and public-domain audio catalogs (`Audius`, `Internet Archive`, `Open Radio`, `Open Podcasts`, `MusicBrainz`, `Catalog`, `Jamendo`, `Spotube`), local device music folders, and privacy-enhanced web embeds (`youtube-nocookie.com`) into one interface — with no central account wall and no media hosted on project servers.
@@ -99,9 +99,9 @@ Lowkey brings Creative Commons and public-domain audio catalogs (`Audius`, `Inte
 
 | Area | Highlights |
 | :--- | :--- |
-| **Unified Playback & Zero-Gap Engine** | Single `Media3 MediaSessionService` across open-audio catalogs and web embeds; single-authority `AudioFocusCoordinator`, `DefaultPreloadManager`, `256 MB` rolling `SimpleCache`, `WAKE_MODE_NETWORK`, dual-deck shadow pre-warming, and ~30 ms stepped gain ramps. |
-| **Player Gestures & Background Mode** | Swipe **up/down** between mini player and expanded view; toggle between **Video** and **Album Art** focus mode (with AV1 decode guard in Audio-Only mode); background notification & lockscreen controls across Home and Back; persistent multi-song queue and playback timestamps. |
-| **Personalized Discovery & Queues** | `For Your Searches · <Genre>` single-song mixes (`~45s–10m` filtering out long compilations) with 2&times;2 collages; `embeddableOnly` queue filtering so playlists play cleanly; region & era isolation (`India`, `Global`, `US`, `UK`, `South Korea`, `Japan`, `Latin America`; `90s`, `2000s Nostalgia`, `Latest Modern`). |
+| **Unified Playback & Zero-Gap Engine** | Single `Media3 MediaSessionService` across open-audio catalogs and web embeds; single-authority `AudioFocusCoordinator`, `DefaultPreloadManager`, `256 MB` rolling `SimpleCache`, `WAKE_MODE_NETWORK`, Dual-Deck Shadow Pre-Warming with end-of-track muted buffer pre-cueing (`v1.3.5`), ~30 ms stepped gain ramps, and optional **"Prefer Open-Audio Gapless Engine"** routing in Audio-Only mode (`v1.4.0`). |
+| **Player Gestures, Queue & Background Mode** | Swipe **up/down** between mini player and expanded view; **drag `=` handle to reorder** and **tap `✕` to remove** songs directly in the Play Queue, rename queues, or **`+ Add` tracks in-player** without interrupting playback; toggle between **Video** and **Album Art** focus mode (with AV1 decode guard in Audio-Only mode); background notification & lockscreen controls across Home and Back; persistent multi-song queue and playback timestamps. |
+| **Personalized Discovery (Zero-Server)** | On-device **3-stage recommendation engine** (`RD` mix radio + Deezer related-artist expansion + 14-day decayed local skip/completion scoring and `3`-track artist spacing) with zero cloud tracking servers; `For Your Searches · <Genre>` single-song mixes (`~45s–10m` filtering out long compilations) with 2&times;2 collages; `embeddableOnly` queue filtering so playlists play cleanly; region & era isolation (`India`, `Global`, `US`, `UK`, `South Korea`, `Japan`, `Latin America`; `90s`, `2000s Nostalgia`, `Latest Modern`). |
 | **Lowkey Shield (Privacy Hygiene)** | Client-side tracker/analytics domain blocking, `youtube-nocookie.com` cookie isolation, compact mobile embed presentation, and optional k-anonymous **SponsorBlock** (`music_offtopic`, `sponsor`, `intro`) segment skipping. Respects creator embed settings by delegating restricted search links to an isolated browser view. |
 | **Onboarding, Settings & Offline** | Interactive 7-step first-run tutorial with **Skip** / **Explore Now** plus **App Guide** replay in Settings; offline caching for eligible open-audio (`TrackItem`) streams; local device folder picker; direct in-app GitHub release updater (`FileProvider`). |
 
@@ -137,7 +137,7 @@ See [`pc-server/README.md`](pc-server/README.md) to run an isolated desktop data
 
 ### Native Android (`android/`)
 
-- **Prebuilt APK:** [`downloads/lowkey-v1.3.4.apk`](downloads/lowkey-v1.3.4.apk) (`v1.3.4` &middot; Build `9`) or [GitHub Releases](https://github.com/harshitpsrivastava/lowkey-stream/releases).
+- **Prebuilt APK:** [`downloads/lowkey-v1.4.0.apk`](downloads/lowkey-v1.4.0.apk) (`v1.4.0` &middot; Build `10`) or [GitHub Releases](https://github.com/harshitpsrivastava/lowkey-stream/releases).
 - **Signing &amp; Security Note (`v1.3.1+`):** Debug builds share [`android/app/lowkey-debug.keystore`](android/app/lowkey-debug.keystore) so local builds and GitHub CI releases update in place cleanly. Because debug keystore credentials are public in build config, **only install APKs downloaded directly from `https://github.com/harshitpsrivastava/lowkey-stream` or built locally from source** *(for public release channels outside GitHub CI testing, replace with a private release keystore via repository secrets)*.
 
 Requires JDK 17+ and Android SDK Platform 35:

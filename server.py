@@ -754,6 +754,20 @@ def build_recommendations():
     }
 
 
+def _sanitize_str_list(val, max_items=24, max_len=80):
+    if not isinstance(val, list):
+        return []
+    cleaned = []
+    for item in val:
+        if isinstance(item, (str, int, float)):
+            s = str(item).strip()[:max_len]
+            if s:
+                cleaned.append(s)
+        if len(cleaned) >= max_items:
+            break
+    return cleaned
+
+
 def save_custom_prefs(payload, mix_id="just-for-you"):
     if not isinstance(payload, dict):
         return False
@@ -801,13 +815,13 @@ def save_custom_prefs(payload, mix_id="just-for-you"):
                     mix_id,
                     custom_title,
                     location,
-                    json.dumps(regional_styles if isinstance(regional_styles, list) else [])[:4000],
+                    json.dumps(_sanitize_str_list(regional_styles))[:4000],
                     era_style,
-                    json.dumps(selected_genres if isinstance(selected_genres, list) else [])[:4000],
-                    json.dumps(selected_moods if isinstance(selected_moods, list) else [])[:4000],
-                    json.dumps(extra_keywords if isinstance(extra_keywords, list) else [])[:4000],
-                    json.dumps(blocked_queries if isinstance(blocked_queries, list) else [])[:4000],
-                    json.dumps(excluded_keys if isinstance(excluded_keys, list) else [])[:8000],
+                    json.dumps(_sanitize_str_list(selected_genres))[:4000],
+                    json.dumps(_sanitize_str_list(selected_moods))[:4000],
+                    json.dumps(_sanitize_str_list(extra_keywords))[:4000],
+                    json.dumps(_sanitize_str_list(blocked_queries))[:4000],
+                    json.dumps(_sanitize_str_list(excluded_keys, max_items=64, max_len=160))[:8000],
                     json.dumps(pinned_tracks if isinstance(pinned_tracks, list) else [])[:16000],
                     now,
                 ),
@@ -842,6 +856,140 @@ def clear_search_history(query=None):
             conn.commit()
         finally:
             conn.close()
+
+
+_YT_SHORTS_CLIP_RE = re.compile(
+    r"(?:#shorts?|#short)\b|"
+    r"\b(?:youtube shorts?|short clip|shorts? video|whatsapp status|status video|"
+    r"lyric status|love status|sad status|30 sec(?:onds?)?(?:\s+status)?|"
+    r"reels compilation|tiktok compilation|funny clips?|try not to laugh|"
+    r"official teaser|movie teaser|teaser trailer|official trailer|movie trailer|film trailer)\b",
+    re.IGNORECASE,
+)
+_YT_HARD_NON_MUSIC_RE = re.compile(
+    r"\b(?:diy|do it yourself|5-?minute crafts?|life hacks?|"
+    r"how to (?:make|build|fix|draw|create|cook|install|use|lagaye|banaye)|"
+    r"kaise (?:banaye|lagaye)|tutorial|unboxing|"
+    r"(?:tech|product|honest|hands[- ]?on)\s+review|gameplay|walkthrough|playthrough|speedrun|"
+    r"(?:valorant|gaming)\s+montage|podcast|full episode|documentary|downfall of|"
+    r"storytime|daily vlog|vlogs?|recipes?|cooking|kitchen|makeup tutorial|skincare|"
+    r"webinar|coding|python tutorial|programming|"
+    r"breaking news|latest news|live news|today news|daily news|news today|news bulletin|"
+    r"news update|newsroom|headlines?|samachar|khabar|khobor|aaj tak|zee news|ndtv|"
+    r"abp news|bbc news|fox news|cnn|wion|republic tv|al jazeera|atn bangla news|news ganga|"
+    r"press conference|weather report|weather forecast|stock market|share market|"
+    r"(?:match|cricket|football|sports|nba|ipl|news)\s+highlights|"
+    r"live wallpaper|screensaver|wallpapers?|visuals? only|visual purpose|no sound|no music|"
+    r"without music|silent|abstract liquid|satisfy?ing video|satisfaying|"
+    r"stock footage|drone footage|aerial views?|astro[- ]?lapse|time[- ]?lapse|walking tour|virtual walk|"
+    r"scenic relaxation|relaxation film|fantastic views|views of nature|scenic view|"
+    r"nature film|nature relaxation|calm horizon|relaxation time|"
+    r"(?:4k|8k)\s*[•|\-]?\s*(?:uhd|hdr|scenic|nature|earth|europe|norway|views|ambience)|"
+    r"unreal places|dolby vision|fireplace\s+\d+\s+hours?)\b",
+    re.IGNORECASE,
+)
+_YT_VISUAL_MEDIA_RE = re.compile(
+    r"\b(?:4k|8k)\s*(?:uhd|hdr|ultra\s*hd|60\s*fps|video|nature|scenic|relaxation|film)\b|"
+    r"\b(?:60\s*fps|uhd|ultra\s*hd|relaxation film|scenic view|nature film|nature relaxation|"
+    r"background video|live background)\b",
+    re.IGNORECASE,
+)
+_YT_MUSIC_TITLE_RE = re.compile(
+    r"\b(?:song|songs|music|album|full album|playlist|audio|jukebox|lyrics|lyric|"
+    r"mv|m\/v|music video|official video|track|soundtrack|ost|lofi|lo-fi|beats?|"
+    r"mix|remix|unplugged|acoustic|cover|mashup|instrumental|symphony|concerto|"
+    r"ghazal|qawwali|bhajan|rap|freestyle|cipher|dj mix|megamix|ep|lp)\b",
+    re.IGNORECASE,
+)
+_YT_MUSIC_POSITIVE_TITLE_RE = re.compile(
+    r"\b(?:official\s+(?:music\s+)?video|official\s+audio|official\s+(?:lyric|lyrics)\s+video|"
+    r"lyric\s+video|lyrics\s+video|official\s+song|full\s+song|full\s+album|"
+    r"audio\s+jukebox|jukebox|music\s+album|music\s+playlist|lofi\s+(?:mix|beats|playlist|hip\s*hop|radio)|"
+    r"soundtrack|ost|instrumental|unplugged|acoustic\s+(?:version|cover|session)|"
+    r"remix|mashup|ghazal|qawwali)\b",
+    re.IGNORECASE,
+)
+_YT_MUSIC_CHANNEL_RE = re.compile(r"(?:-\s*topic|\bvevo)$", re.IGNORECASE)
+_YT_BARE_NEWS_RE = re.compile(r"\bnews\b", re.IGNORECASE)
+
+
+def parse_youtube_duration_seconds(duration):
+    parts = [p.strip() for p in str(duration or "").strip().split(":")]
+    if len(parts) not in (2, 3) or any(not p.isdigit() for p in parts):
+        return -1
+    nums = [int(p) for p in parts]
+    if len(nums) == 2:
+        return nums[0] * 60 + nums[1]
+    return nums[0] * 3600 + nums[1] * 60 + nums[2]
+
+
+def _has_artist_badge(owner_badges):
+    if not isinstance(owner_badges, list):
+        return False
+    for badge in owner_badges:
+        mbr = badge.get("metadataBadgeRenderer", {}) if isinstance(badge, dict) else {}
+        style = str(mbr.get("style", "")).upper()
+        tooltip = str(mbr.get("tooltip", "")).lower()
+        if "ARTIST" in style or "AUDIO" in style or "artist" in tooltip:
+            return True
+    return False
+
+
+def is_music_youtube_candidate(
+    title,
+    channel_title="",
+    duration="Video",
+    nav_url="",
+    owner_badges=None,
+    snippet="",
+    is_short=False,
+    require_authority=True,
+):
+    """Allow only songs, music albums, and music playlists; reject DIY, news, visuals, and short clips."""
+    clean_title = str(title or "").strip()
+    if not clean_title:
+        return False
+
+    clean_nav = str(nav_url or "").strip()
+    lower_nav = clean_nav.lower()
+    if is_short or "/shorts/" in lower_nav:
+        return False
+    if _YT_SHORTS_CLIP_RE.search(f"{clean_title} {clean_nav}"):
+        return False
+
+    secs = parse_youtube_duration_seconds(duration)
+    if 0 < secs < 45:
+        return False
+
+    clean_channel = str(channel_title or "").strip()
+    clean_snippet = str(snippet or "").strip()
+    combined = f"{clean_title} {clean_channel} {clean_snippet}"
+    if _YT_HARD_NON_MUSIC_RE.search(combined):
+        return False
+
+    has_title_music = bool(_YT_MUSIC_TITLE_RE.search(clean_title))
+    if _YT_VISUAL_MEDIA_RE.search(combined) and not has_title_music:
+        return False
+
+    has_artist_badge = _has_artist_badge(owner_badges)
+    is_music_channel = bool(_YT_MUSIC_CHANNEL_RE.search(clean_channel))
+    has_explicit_music = bool(_YT_MUSIC_POSITIVE_TITLE_RE.search(clean_title))
+    has_rd_list = "list=rd" in lower_nav
+
+    if _YT_BARE_NEWS_RE.search(combined) and not (
+        has_artist_badge
+        or is_music_channel
+        or has_explicit_music
+        or (has_rd_list and has_title_music)
+    ):
+        return False
+
+    if secs <= 0:
+        return (has_rd_list or has_artist_badge or is_music_channel) and has_title_music
+
+    if not require_authority:
+        return True
+    return has_rd_list or has_artist_badge or is_music_channel or has_explicit_music
 
 
 def extract_text(node):
@@ -929,8 +1077,8 @@ def _persist_youtube_embed_rows(rows):
                 conn.commit()
             finally:
                 conn.close()
-    except Exception:
-        pass
+    except Exception as err:
+        print(f"Warning: failed to persist YouTube embed cache rows: {err}", file=sys.stderr)
 
 
 def get_cached_youtube_embeddable(video_id, origin):
@@ -981,17 +1129,18 @@ def check_youtube_embeddable(video_id, origin=f"http://{HOST}:{PORT}", persist=T
     return embeddable
 
 
-def search_youtube_public(query, limit=8, embeddable_only=True, origin=f"http://{HOST}:{PORT}"):
+def _search_youtube_public_internal(query, limit=8, embeddable_only=True, origin=f"http://{HOST}:{PORT}", music_only=True):
     with DB_LOCK:
         conn = ensure_db()
         conn.close()
 
-    cache_key = (query.strip().lower(), int(limit), bool(embeddable_only), origin)
+    cache_key = (query.strip().lower(), int(limit), bool(embeddable_only), origin, bool(music_only))
     now = time.time()
     with YT_SEARCH_CACHE_LOCK:
         cached_search = YT_SEARCH_CACHE.get(cache_key)
         if cached_search and (now - cached_search[2]) < YT_SEARCH_CACHE_TTL:
-            return [dict(item) for item in cached_search[0]], cached_search[1]
+            cached_non_music = cached_search[3] if len(cached_search) > 3 else 0
+            return [dict(item) for item in cached_search[0]], cached_search[1], cached_non_music
 
     search_path = "/results?search_query=" + urllib.parse.quote_plus(query) + "&sp=EgIQAQ%3D%3D"
     html = _fetch_youtube_https_text(
@@ -1006,11 +1155,14 @@ def search_youtube_public(query, limit=8, embeddable_only=True, origin=f"http://
 
     initial_data = extract_yt_initial_data(html)
     if not initial_data:
-        return [], 0
+        return [], 0, 0
 
     candidates = []
     seen = set()
     candidate_limit = min(20, max(limit * 2 + 4, 14)) if embeddable_only else limit
+    raw_scan_limit = max(40, candidate_limit * 2)
+    scanned_count = 0
+    filtered_non_music = 0
     for renderer in iter_video_renderers(initial_data):
         video_id = renderer.get("videoId", "")
         if not VIDEO_ID_RE.match(video_id) or video_id in seen:
@@ -1036,12 +1188,37 @@ def search_youtube_public(query, limit=8, embeddable_only=True, origin=f"http://
             )
 
         duration = extract_text(renderer.get("lengthText")).strip() or "Video"
+        nav_url = (
+            renderer.get("navigationEndpoint", {})
+            .get("commandMetadata", {})
+            .get("webCommandMetadata", {})
+            .get("url")
+            or ""
+        )
+        snippets = renderer.get("detailedMetadataSnippets") or []
+        snippet_text = extract_text(snippets[0].get("snippetText")) if snippets and isinstance(snippets[0], dict) else ""
+
+        seen.add(video_id)
+        scanned_count += 1
+        if music_only and not is_music_youtube_candidate(
+            title=title,
+            channel_title=channel_title.strip(),
+            duration=duration,
+            nav_url=nav_url,
+            owner_badges=renderer.get("ownerBadges"),
+            snippet=snippet_text,
+            require_authority=True,
+        ):
+            filtered_non_music += 1
+            if scanned_count >= raw_scan_limit:
+                break
+            continue
+
         thumbs = renderer.get("thumbnail", {}).get("thumbnails", [])
         thumbnail_url = thumbs[-1].get("url") if thumbs and isinstance(thumbs[-1], dict) else f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
         if isinstance(thumbnail_url, str) and thumbnail_url.startswith("//"):
             thumbnail_url = "https:" + thumbnail_url
 
-        seen.add(video_id)
         candidates.append(
             {
                 "videoId": video_id,
@@ -1053,11 +1230,15 @@ def search_youtube_public(query, limit=8, embeddable_only=True, origin=f"http://
                 "sourceUrl": f"https://www.youtube.com/watch?v={video_id}",
             }
         )
-        if len(candidates) >= candidate_limit:
+        if len(candidates) >= candidate_limit or scanned_count >= raw_scan_limit:
             break
 
     if not candidates:
-        return [], 0
+        with YT_SEARCH_CACHE_LOCK:
+            if len(YT_SEARCH_CACHE) > 200:
+                YT_SEARCH_CACHE.clear()
+            YT_SEARCH_CACHE[cache_key] = ([], 0, time.time(), filtered_non_music)
+        return [], 0, filtered_non_music
 
     fresh_db_rows = []
     if embeddable_only:
@@ -1100,8 +1281,8 @@ def search_youtube_public(query, limit=8, embeddable_only=True, origin=f"http://
         with YT_SEARCH_CACHE_LOCK:
             if len(YT_SEARCH_CACHE) > 200:
                 YT_SEARCH_CACHE.clear()
-            YT_SEARCH_CACHE[cache_key] = ([dict(item) for item in result_items], blocked_count, time.time())
-        return result_items, blocked_count
+            YT_SEARCH_CACHE[cache_key] = ([dict(item) for item in result_items], blocked_count, time.time(), filtered_non_music)
+        return result_items, blocked_count, filtered_non_music
 
     with ThreadPoolExecutor(max_workers=min(10, len(candidates))) as executor:
         statuses = list(
@@ -1117,8 +1298,44 @@ def search_youtube_public(query, limit=8, embeddable_only=True, origin=f"http://
     with YT_SEARCH_CACHE_LOCK:
         if len(YT_SEARCH_CACHE) > 200:
             YT_SEARCH_CACHE.clear()
-        YT_SEARCH_CACHE[cache_key] = ([dict(item) for item in result_items], 0, time.time())
-    return result_items, 0
+        YT_SEARCH_CACHE[cache_key] = ([dict(item) for item in result_items], 0, time.time(), filtered_non_music)
+    return result_items, 0, filtered_non_music
+
+
+def search_youtube_public(query, limit=8, embeddable_only=True, origin=f"http://{HOST}:{PORT}", music_only=True):
+    items, blocked_count, _ = _search_youtube_public_internal(
+        query,
+        limit=limit,
+        embeddable_only=embeddable_only,
+        origin=origin,
+        music_only=music_only,
+    )
+    return items, blocked_count
+
+
+ALLOWED_STATIC_FILES = frozenset({
+    "/index.html",
+    "/styles.css",
+    "/app.js",
+    "/service-worker.js",
+    "/manifest.webmanifest",
+    "/app-icon.svg",
+})
+
+
+def is_allowed_static_path(raw_path):
+    """Allow only public web shell assets so server.py, SQLite DBs, and dotfiles are never served."""
+    path = urllib.parse.unquote(urllib.parse.urlparse(raw_path or "/").path)
+    if path == "/":
+        return True
+    if "\\" in path or "\x00" in path or ".." in path.split("/"):
+        return False
+    if path in ALLOWED_STATIC_FILES:
+        return True
+    if path.startswith("/src/") and path.endswith(".js"):
+        rel = path[len("/src/"):]
+        return "/" not in rel and not rel.startswith(".")
+    return False
 
 
 class LowkeyHandler(SimpleHTTPRequestHandler):
@@ -1129,6 +1346,12 @@ class LowkeyHandler(SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Cache-Control", "no-cache")
         super().end_headers()
+
+    def do_HEAD(self):
+        if not is_allowed_static_path(self.path):
+            self.send_error(HTTPStatus.NOT_FOUND, "Not found")
+            return
+        super().do_HEAD()
 
     def send_json(self, status, payload):
         body = json.dumps(payload).encode("utf-8")
@@ -1147,7 +1370,10 @@ class LowkeyHandler(SimpleHTTPRequestHandler):
         if length < 0 or length > max_bytes:
             raise ValueError("Request body too large")
         raw = self.rfile.read(length) if length else b"{}"
-        return json.loads(raw.decode("utf-8"))
+        parsed = json.loads(raw.decode("utf-8"))
+        if not isinstance(parsed, dict):
+            raise ValueError("Request body must be a JSON object.")
+        return parsed
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -1174,26 +1400,37 @@ class LowkeyHandler(SimpleHTTPRequestHandler):
             except ValueError:
                 limit = 8
             embeddable_only = (params.get("embeddable") or ["1"])[0].strip().lower() not in ("0", "false", "no")
-            host_header = (self.headers.get("Host") or f"{HOST}:{PORT}").strip()
+            fallback_origin = f"http://{HOST}:{PORT}"
             origin_header = (self.headers.get("Origin") or "").strip()
-            origin = (
-                origin_header
-                if origin_header.startswith(("http://127.0.0.1", "http://localhost"))
-                else f"http://{host_header}"
-            )
+            parsed_origin = urllib.parse.urlparse(origin_header)
+            if (
+                parsed_origin.scheme in ("http", "https")
+                and (parsed_origin.hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
+            ):
+                origin = f"{parsed_origin.scheme}://{parsed_origin.netloc}"
+            else:
+                host_header = (self.headers.get("Host") or "").strip()
+                parsed_host = urllib.parse.urlparse(f"http://{host_header}") if host_header else None
+                if parsed_host and (parsed_host.hostname or "").lower() in ("127.0.0.1", "localhost", "::1"):
+                    origin = f"http://{parsed_host.netloc}"
+                else:
+                    origin = fallback_origin
             try:
-                items, filtered_blocked = search_youtube_public(
+                items, filtered_blocked, filtered_non_music = _search_youtube_public_internal(
                     query,
                     limit=limit,
                     embeddable_only=embeddable_only,
                     origin=origin,
+                    music_only=True,
                 )
                 self.send_json(
                     HTTPStatus.OK,
                     {
                         "items": items,
                         "embeddableOnly": embeddable_only,
+                        "musicOnly": True,
                         "filteredBlockedCount": filtered_blocked,
+                        "filteredNonMusicCount": filtered_non_music,
                     },
                 )
             except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError) as error:
@@ -1203,6 +1440,9 @@ class LowkeyHandler(SimpleHTTPRequestHandler):
                 )
             return
 
+        if not is_allowed_static_path(parsed.path):
+            self.send_json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
+            return
         super().do_GET()
 
     def do_POST(self):

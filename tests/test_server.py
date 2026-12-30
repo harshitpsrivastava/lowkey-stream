@@ -125,6 +125,254 @@ class LowkeyServerTestCase(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_youtube_music_filter_keeps_songs_albums_playlists_and_excludes_noise(self):
+        # Songs, albums, playlists pass
+        self.assertTrue(server.is_music_youtube_candidate(
+            title="Kesariya - Brahmastra | 4K",
+            channel_title="Sony Music India",
+            duration="2:53",
+            nav_url="/watch?v=BddP6PYo2gs&list=RDBddP6PYo2gs",
+        ))
+        self.assertTrue(server.is_music_youtube_candidate(
+            title="Dhoom Full Songs | Audio Jukebox",
+            channel_title="YRF Music",
+            duration="34:32",
+            nav_url="/watch?v=dhoom123456&list=RDdhoom123456",
+        ))
+        self.assertTrue(server.is_music_youtube_candidate(
+            title="2000s Bollywood Hits Playlist | Love Songs",
+            channel_title="Tips Official",
+            duration="1:27:47",
+            nav_url="/watch?v=tips1234567&list=RDtips1234567",
+        ))
+        self.assertTrue(server.is_music_youtube_candidate(
+            title="Mac Miller - Good News (Audio)",
+            channel_title="Mac Miller",
+            duration="5:43",
+            nav_url="/watch?v=mac12345678&list=RDmac12345678",
+            owner_badges=[{"metadataBadgeRenderer": {"style": "BADGE_STYLE_TYPE_VERIFIED_ARTIST"}}],
+        ))
+
+        # DIY, news, visual-only 4K/wallpaper, podcasts, and short clips fail
+        self.assertFalse(server.is_music_youtube_candidate(
+            title="5-Minute DIY Paper Craft Room Decor",
+            channel_title="Craft Studio",
+            duration="12:15",
+            nav_url="/watch?v=diy12345678",
+        ))
+        self.assertFalse(server.is_music_youtube_candidate(
+            title="Today Breaking News Live Headlines",
+            channel_title="Zee News",
+            duration="18:40",
+            nav_url="/watch?v=news1234567",
+        ))
+        self.assertFalse(server.is_music_youtube_candidate(
+            title="10 Hours Fantastic Views of Nature 4K with Relaxation Music",
+            channel_title="PRIMAL EARTH",
+            duration="10:12:19",
+            nav_url="/watch?v=vis12345678&list=RDvis12345678",
+        ))
+        self.assertFalse(server.is_music_youtube_candidate(
+            title="3 Hour 4K Amazing Aerial Views of the Earth",
+            channel_title="PRIMAL EARTH",
+            duration="3:03:16",
+            nav_url="/watch?v=aer12345678&list=RDaer12345678",
+        ))
+        self.assertFalse(server.is_music_youtube_candidate(
+            title="Abstract Liquid! 12 Hours 4K Satisfying Video",
+            channel_title="Relaxation Time - 4K",
+            duration="11:44:09",
+            nav_url="/watch?v=liq12345678&list=RDliq12345678",
+        ))
+        self.assertFalse(server.is_music_youtube_candidate(
+            title="Song Highlight Clip #shorts",
+            channel_title="Clips Hub",
+            duration="0:29",
+            nav_url="/shorts/shrt1234567",
+        ))
+        self.assertFalse(server.is_music_youtube_candidate(
+            title="Quick Verse Clip",
+            channel_title="Artist Channel",
+            duration="0:25",
+            nav_url="/watch?v=shrt9876543&list=RDshrt9876543",
+        ))
+        self.assertFalse(server.is_music_youtube_candidate(
+            title='Mac Miller - "Good News" TRACK REVIEW',
+            channel_title="fantano",
+            duration="5:57",
+            nav_url="/watch?v=rev12345678",
+        ))
+
+    def test_youtube_search_endpoint_filters_non_music_results(self):
+        from unittest import mock
+
+        sample_data = {
+            "contents": [
+                {
+                    "videoRenderer": {
+                        "videoId": "song1234567",
+                        "title": {"runs": [{"text": "Arijit Singh - Kesariya Official Audio"}]},
+                        "ownerText": {"runs": [{"text": "Sony Music India"}]},
+                        "lengthText": {"simpleText": "4:28"},
+                        "navigationEndpoint": {"commandMetadata": {"webCommandMetadata": {"url": "/watch?v=song1234567&list=RDsong1234567"}}},
+                    }
+                },
+                {
+                    "videoRenderer": {
+                        "videoId": "diy12345678",
+                        "title": {"runs": [{"text": "DIY Origami Gift Box Tutorial"}]},
+                        "ownerText": {"runs": [{"text": "5-Minute Crafts"}]},
+                        "lengthText": {"simpleText": "10:12"},
+                        "navigationEndpoint": {"commandMetadata": {"webCommandMetadata": {"url": "/watch?v=diy12345678"}}},
+                    }
+                },
+                {
+                    "videoRenderer": {
+                        "videoId": "news1234567",
+                        "title": {"runs": [{"text": "Breaking News Live Update"}]},
+                        "ownerText": {"runs": [{"text": "News Desk"}]},
+                        "lengthText": {"simpleText": "12:05"},
+                        "navigationEndpoint": {"commandMetadata": {"webCommandMetadata": {"url": "/watch?v=news1234567"}}},
+                    }
+                },
+                {
+                    "videoRenderer": {
+                        "videoId": "vis12345678",
+                        "title": {"runs": [{"text": "3 Hour 4K Amazing Aerial Views of the Earth"}]},
+                        "ownerText": {"runs": [{"text": "PRIMAL EARTH"}]},
+                        "lengthText": {"simpleText": "3:03:16"},
+                        "navigationEndpoint": {"commandMetadata": {"webCommandMetadata": {"url": "/watch?v=vis12345678&list=RDvis12345678"}}},
+                    }
+                },
+                {
+                    "videoRenderer": {
+                        "videoId": "shrt1234567",
+                        "title": {"runs": [{"text": "Quick Song Clip #shorts"}]},
+                        "ownerText": {"runs": [{"text": "Shorts Feed"}]},
+                        "lengthText": {"simpleText": "0:24"},
+                        "navigationEndpoint": {"commandMetadata": {"webCommandMetadata": {"url": "/shorts/shrt1234567"}}},
+                    }
+                },
+            ]
+        }
+        fake_html = f"<html><script>var ytInitialData = {json.dumps(sample_data)};</script></html>"
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.LowkeyHandler)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with mock.patch.object(server, "_fetch_youtube_https_text", return_value=fake_html), \
+                 mock.patch.object(server, "check_youtube_embeddable", return_value=True):
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/youtube/search?q=kesariya&limit=8", timeout=3) as resp:
+                    self.assertEqual(resp.status, 200)
+                    payload = json.loads(resp.read())
+                    self.assertTrue(payload["musicOnly"])
+                    self.assertEqual(payload["filteredNonMusicCount"], 4)
+                    self.assertEqual([item["videoId"] for item in payload["items"]], ["song1234567"])
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_static_allowlist_and_pref_sanitization(self):
+        import urllib.error
+
+        self.assertTrue(server.is_allowed_static_path("/"))
+        self.assertTrue(server.is_allowed_static_path("/index.html"))
+        self.assertTrue(server.is_allowed_static_path("/src/config.js"))
+        self.assertFalse(server.is_allowed_static_path("/server.py"))
+        self.assertFalse(server.is_allowed_static_path("/data/lowkey_taste.db"))
+        self.assertFalse(server.is_allowed_static_path("/android/app/lowkey-debug.keystore"))
+        self.assertFalse(server.is_allowed_static_path("/src/../server.py"))
+        self.assertFalse(server.is_allowed_static_path("/src/.hidden.js"))
+
+        server.save_custom_prefs({
+            "location": "IN",
+            "regionalStyles": ["Bollywood", {"bad": "dict"}, "  ", 42],
+            "selectedGenres": ["Lo-Fi & Chill", ["nested"]],
+        })
+        with server.DB_LOCK:
+            conn = server.ensure_db()
+            try:
+                loaded = server.load_custom_prefs(conn)
+            finally:
+                conn.close()
+        self.assertEqual(loaded["regionalStyles"], ["Bollywood", "42"])
+        self.assertEqual(loaded["selectedGenres"], ["Lo-Fi & Chill"])
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.LowkeyHandler)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/server.py", timeout=3)
+            self.assertEqual(ctx.exception.code, 404)
+            ctx.exception.close()
+            with self.assertRaises(urllib.error.HTTPError) as ctx2:
+                urllib.request.urlopen(f"http://127.0.0.1:{port}/data/lowkey_taste.db", timeout=3)
+            self.assertEqual(ctx2.exception.code, 404)
+            ctx2.exception.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_non_object_json_returns_400_and_spoofed_origin_rejected(self):
+        import urllib.error
+        from unittest import mock
+
+        captured = {}
+
+        def fake_search(query, limit=8, embeddable_only=True, origin="", music_only=True):
+            captured["origin"] = origin
+            return [], 0, 0
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.LowkeyHandler)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for endpoint, payload in [
+                ("/api/profile", b"[]"),
+                ("/api/search-history", b'"not-an-object"'),
+            ]:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{endpoint}",
+                    data=payload,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=3)
+                self.assertEqual(ctx.exception.code, 400)
+                ctx.exception.close()
+
+            patch_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/recommendations",
+                data=b"123",
+                headers={"Content-Type": "application/json"},
+                method="PATCH",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx3:
+                urllib.request.urlopen(patch_req, timeout=3)
+            self.assertEqual(ctx3.exception.code, 400)
+            ctx3.exception.close()
+
+            with mock.patch.object(server, "_search_youtube_public_internal", side_effect=fake_search):
+                spoof_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/youtube/search?q=kesariya&limit=4",
+                    headers={
+                        "Origin": "http://127.0.0.1.evil.example",
+                        "Host": "localhost.evil.example",
+                    },
+                )
+                with urllib.request.urlopen(spoof_req, timeout=3) as resp:
+                    self.assertEqual(resp.status, 200)
+            self.assertEqual(captured["origin"], f"http://{server.HOST}:{server.PORT}")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

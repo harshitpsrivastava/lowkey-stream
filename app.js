@@ -27,10 +27,19 @@ import {
   resolveGreetingSlotForHour,
   hasLocalPythonBackend,
   isSingleMusicTrack,
+  nextRepeatMode,
   buildClientSearchRecommendationPlaylist,
   parseRemoteWebVersion,
   compareVersionNumbers,
-  parseGitHubLatestApkRelease
+  parseGitHubLatestApkRelease,
+  cleanDisplaySongName,
+  AUDIO_SOUND_PROFILES,
+  getAudioSoundProfile,
+  mapAudioVolumeToGain,
+  cleanMovieOrAlbumName,
+  extractAlbumOrMovieFromTitle,
+  isSameSongVariant,
+  interleaveSearchMixTail
 } from "./src/utils.js?v=119";
 import {
   fetchAudiusJson,
@@ -39,10 +48,8 @@ import {
   fetchAudiusPlaylistTracks,
   searchArchiveTracks,
   searchJamendoTracks as searchJamendoTracksRaw,
-  searchCatalogTracks as searchCatalogTracksRaw,
   searchBridgeTracks as searchBridgeTracksRaw,
   searchOpenRadioStations,
-  searchPodcastTracks as searchPodcastTracksRaw,
   searchMusicBrainzTracks,
   searchYoutubeViaPublicMirrors
 } from "./src/providers.js?v=119";
@@ -332,14 +339,6 @@ async function fetchCollageCoversForQuery(query, signal) {
     if (Array.isArray(audiusTracks)) primaryList.push(...audiusTracks);
     covers = extractUniqueCollageUrls(primaryList, 4);
   }
-  if (covers.length < 4 && typeof searchCatalogTracks === "function") {
-    const catalogTracks = await searchCatalogTracks(cleanQuery, 14, signal).catch((err) => {
-      if (err?.name === "AbortError") throw err;
-      return [];
-    });
-    if (Array.isArray(catalogTracks)) primaryList.push(...catalogTracks);
-    covers = extractUniqueCollageUrls(primaryList, 4);
-  }
   return covers;
 }
 
@@ -551,6 +550,8 @@ let recommendedHomeState = {
 const playlistTrackCache = new Map();
 let searchDebounceTimer = null;
 let searchAbortController = null;
+let searchMixAbortController = null;
+let searchMixGeneration = 0;
 let homePlaylistAbortController = null;
 let activeHomePlaylistKey = null;
 let homePanelTracks = [];
@@ -559,6 +560,7 @@ let lastSearchPlaylists = [];
 let lastSearchYoutubeTracks = [];
 let draggedQueueIndex = -1;
 let youtubeCropMode = true;
+let youtubeVideoEnabled = false;
 let activeYoutubeItem = null;
 let youtubeFallbackAttempts = 0;
 const blockedYoutubeVideoIds = new Set();
@@ -574,7 +576,7 @@ let youtubeRequestId = 0;
 let playbackIntentToken = 0;
 let playing = false;
 let shuffleEnabled = false;
-let repeatEnabled = false;
+let repeatMode = "off";
 let toastTimer;
 const playlistGrids = [
   document.querySelector("#home-playlist-grid"),
@@ -621,6 +623,7 @@ const expandPlayerButton = document.querySelector(".fullscreen-button");
 const expandedQueueToggle = document.querySelector("#expanded-queue-toggle");
 const expandedQueueToggleCount = document.querySelector("#expanded-queue-toggle-count");
 const expandedQueueClose = document.querySelector("#expanded-queue-close");
+const expandedVideoToggle = document.querySelector("#expanded-video-toggle");
 const youtubePlayerShell = document.querySelector("#youtube-player-shell");
 const youtubeShellPoster = document.querySelector("#youtube-shell-poster");
 const youtubeShellPosterImg = document.querySelector("#youtube-shell-poster-img");
@@ -683,7 +686,7 @@ const allowedSearchPlatforms = ["all", ...allSearchPlatformIds];
 const enabledPlatformIds = new Set(allSearchPlatformIds);
 let activeSearchPlatform = "all";
 let youtubeEmbeddableOnly = true;
-let showPreviewResults = true;
+let showPreviewResults = false;
 let lastYoutubeFilteredBlockedCount = 0;
 try {
   const savedEnabled = localStorage.getItem(ENABLED_PLATFORMS_STORAGE_KEY);
@@ -705,7 +708,7 @@ try {
     youtubeEmbeddableOnly = false;
   }
   const savedPreview = localStorage.getItem("lowkey-show-preview-results");
-  if (savedPreview === "false" || savedPreview === "0") {
+  if (savedPreview) {
     showPreviewResults = false;
   }
 } catch {}
@@ -725,10 +728,9 @@ function syncYoutubeEmbedFilterUi() {
     youtubeEmbedFilterPill.setAttribute("aria-pressed", String(youtubeEmbeddableOnly));
   }
   if (previewFilterPill) {
-    const showPreviewFilter = activeSearchPlatform !== "youtube" && activeSearchPlatform !== "local";
-    previewFilterPill.hidden = !showPreviewFilter;
-    previewFilterPill.classList.toggle("is-active", showPreviewResults);
-    previewFilterPill.setAttribute("aria-pressed", String(showPreviewResults));
+    previewFilterPill.hidden = true;
+    previewFilterPill.classList.toggle("is-active", false);
+    previewFilterPill.setAttribute("aria-pressed", "false");
   }
 }
 syncYoutubeEmbedFilterUi();
@@ -739,6 +741,14 @@ const homePlaylistEyebrow = document.querySelector("#home-playlist-eyebrow");
 const homePlaylistTitle = document.querySelector("#home-playlist-title");
 const homePlaylistStatus = document.querySelector("#home-playlist-status");
 const homePlaylistTracks = document.querySelector("#home-playlist-tracks");
+const homePlaylistCover = document.querySelector("#home-playlist-cover");
+const homePlaylistAddQueueButton = document.querySelector("#home-playlist-add-queue");
+const homePlaylistEditButton = document.querySelector("#home-playlist-edit");
+const homePlaylistEditBar = document.querySelector("#home-playlist-edit-bar");
+const homePlaylistEditName = document.querySelector("#home-playlist-edit-name");
+const homePlaylistEditSource = document.querySelector("#home-playlist-edit-source");
+const homePlaylistEditSave = document.querySelector("#home-playlist-edit-save");
+const homePlaylistEditCancel = document.querySelector("#home-playlist-edit-cancel");
 const homePlaylistPlayAllButton = document.querySelector("#home-playlist-play-all");
 const homePlaylistCloseButton = document.querySelector("#home-playlist-close");
 const featuredMeta = document.querySelector("#featured-meta");
@@ -968,6 +978,7 @@ function renderPlaylists(filter = "") {
 }
 
 function renderTracks(filter = "") {
+  if (!trackList) return;
   const query = filter.trim().toLowerCase();
   const visible = tracks.map((track, index) => ({ ...track, index })).filter((track) =>
     `${track.title} ${track.artist} ${track.album}`.toLowerCase().includes(query)
@@ -1627,18 +1638,59 @@ function updatePlayerCover(color, imageUrl = null) {
   });
 }
 
+let youtubeHdFlushTimer = 0;
+
+function applyYoutubeVideoQuality({ flushBuffer = false } = {}) {
+  clearTimeout(youtubeHdFlushTimer);
+  if (!youtubePlayer || !youtubePlayerReady) return;
+  try {
+    if (!youtubeVideoEnabled) {
+      if (audioSettings.dataSaver) {
+        youtubePlayer.setPlaybackQualityRange?.("tiny", "small");
+        youtubePlayer.setPlaybackQuality?.("tiny");
+      } else {
+        youtubePlayer.setPlaybackQualityRange?.("medium", "large");
+        youtubePlayer.setPlaybackQuality?.("auto");
+      }
+      return;
+    }
+    youtubePlayer.setSize?.(window.innerWidth || 1080, window.innerHeight || 1920);
+    const levels = typeof youtubePlayer.getAvailableQualityLevels === "function"
+      ? (youtubePlayer.getAvailableQualityLevels() || [])
+      : [];
+    const targetQ = ["hd1080", "hd720", "large"].find((q) => levels.includes(q)) || "hd720";
+    youtubePlayer.setPlaybackQualityRange?.("hd720", "hd1080");
+    youtubePlayer.setPlaybackQuality?.(targetQ);
+    if (flushBuffer && typeof youtubePlayer.getCurrentTime === "function" && typeof youtubePlayer.seekTo === "function") {
+      youtubeHdFlushTimer = setTimeout(() => {
+        if (!youtubeVideoEnabled || currentSource !== "youtube") return;
+        const cur = Number(youtubePlayer.getCurrentTime?.() || 0);
+        if (Number.isFinite(cur) && cur > 0.35) {
+          youtubePlayer.setPlaybackQualityRange?.("hd720", "hd1080");
+          youtubePlayer.setPlaybackQuality?.(targetQ);
+          youtubePlayer.seekTo(cur, true);
+        }
+      }, 140);
+    }
+  } catch {}
+}
+
 function syncYoutubePlayerShellPosition() {
   const isYoutubeActive = Boolean(youtubePlayerShell && !youtubePlayerShell.hidden && currentSource === "youtube");
+  const showLiveVideo = Boolean(isYoutubeActive && youtubeVideoEnabled);
   if (expandedPlayer) {
-    expandedPlayer.classList.toggle("is-youtube-active", isYoutubeActive);
+    expandedPlayer.classList.toggle("is-youtube-active", showLiveVideo);
   }
   if (playerBar) {
-    playerBar.classList.toggle("is-youtube-active", isYoutubeActive);
+    playerBar.classList.toggle("is-youtube-active", showLiveVideo);
   }
   if (expandedModePill) {
-    expandedModePill.textContent = isYoutubeActive ? "YouTube Fullscreen · Lowkey controls" : "Full-Screen Player";
+    expandedModePill.textContent = isYoutubeActive
+      ? (youtubeVideoEnabled ? "YouTube HD Video · Lowkey controls" : "YouTube Audio Mode · Tap video for HD")
+      : "Full-Screen Player";
   }
   if (!youtubePlayerShell || youtubePlayerShell.hidden) return;
+  youtubePlayerShell.classList.toggle("is-audio-only", !youtubeVideoEnabled);
   const isExpanded = !expandedPlayer.hidden;
   youtubePlayerShell.classList.toggle("is-expanded", isExpanded);
   youtubePlayerShell.classList.toggle("is-docked", !isExpanded);
@@ -1667,8 +1719,11 @@ function syncYoutubePlayerShellPosition() {
 }
 
 function hideYoutubePlayer() {
+  clearTimeout(youtubeHdFlushTimer);
+  youtubeVideoEnabled = false;
   if (youtubePlayerShell) {
     youtubePlayerShell.hidden = true;
+    youtubePlayerShell.classList.remove("is-audio-only");
     youtubePlayerShell.style.top = "";
     youtubePlayerShell.style.left = "";
     youtubePlayerShell.style.width = "";
@@ -1686,6 +1741,7 @@ function hideYoutubePlayer() {
   if (expandedPlayer) expandedPlayer.classList.remove("is-youtube-active");
   if (playerBar) playerBar.classList.remove("is-youtube-active");
   if (expandedModePill) expandedModePill.textContent = "Full-Screen Player";
+  if (expandedVideoToggle) expandedVideoToggle.hidden = true;
 }
 
 function clearYoutubePlayerError() {
@@ -1851,6 +1907,7 @@ function handleYoutubePlayerState(event) {
     }
     youtubePlayerShell?.classList.add("is-yt-playing");
     clearYoutubePlayerError();
+    applyYoutubeVideoQuality({ flushBuffer: false });
     updatePlayButton(true);
     schedulePlaybackProgressUpdate();
   } else if (event.data === states.PAUSED || event.data === states.ENDED || event.data === states.CUED) {
@@ -1866,11 +1923,17 @@ function handleYoutubePlayerState(event) {
     updatePlayerProgress();
   }
   if (event.data === states.ENDED && currentSource === "youtube") {
-    if (repeatEnabled) {
+    if (repeatMode === "one") {
       youtubePlayer.seekTo(0, true);
       youtubePlayer.playVideo();
-    } else if (spotubeQueue.length > 1 || (spotubeQueue.length === 1 && currentSpotubeIndex < 0) || youtubeItems.length > 1) {
+    } else if (repeatMode === "all" && (spotubeQueue.length > 0 || youtubeItems.length > 0)) {
       playAdjacentTrack(1);
+    } else {
+      try { youtubePlayer.pauseVideo?.(); } catch {}
+      try { youtubePlayer.seekTo?.(0, true); } catch {}
+      stopPlaybackProgressUpdates();
+      updatePlayButton(false);
+      updatePlayerProgress();
     }
   }
 }
@@ -1922,7 +1985,7 @@ async function ensureYoutubePlayer(videoId, title, requestId) {
             event.target.setVolume?.(0);
           } else {
             event.target.unMute?.();
-            event.target.setVolume?.(currentVolume);
+            event.target.setVolume?.(Math.round(mapAudioVolumeToGain(currentVolume, audioSettings.antiDistortion) * 100));
           }
           if (currentSource !== "youtube") {
             stopYoutubeVideo();
@@ -2024,7 +2087,7 @@ async function ensureYoutubePlayer(videoId, title, requestId) {
       youtubePlayer.setVolume?.(0);
     } else {
       youtubePlayer.unMute?.();
-      youtubePlayer.setVolume?.(currentVolume);
+      youtubePlayer.setVolume?.(Math.round(mapAudioVolumeToGain(currentVolume, audioSettings.antiDistortion) * 100));
     }
   }
 }
@@ -2054,9 +2117,18 @@ function loadYoutubePlayerApi() {
   return youtubePlayerApiPromise;
 }
 
+function cancelPendingSearchMix() {
+  searchMixGeneration += 1;
+  if (searchMixAbortController) {
+    searchMixAbortController.abort();
+    searchMixAbortController = null;
+  }
+}
+
 function playQueueItem(queue, index, context = null) {
   const item = queue?.[index];
   if (!item) return;
+  cancelPendingSearchMix();
   if (item.kind === "youtube" || item.videoId) {
     spotubeQueue = queue;
     currentSpotubeIndex = index;
@@ -2066,6 +2138,161 @@ function playQueueItem(queue, index, context = null) {
     return;
   }
   playSpotubeTrack(queue, index, context);
+}
+
+async function resolveWebSeedMetadata(clickedTrack, signal) {
+  const title = String(clickedTrack?.title || "");
+  const songCore = cleanDisplaySongName(title);
+  const rawArtist = String(clickedTrack?.artist || clickedTrack?.channel || "").trim();
+  const genericChannel = /^(youtube|7clouds|unknown|various artists)$/i.test(rawArtist)
+    || /\b(t-series|sony\s*music|zee\s*music|tips|saregama|yrf|vevo|official|records)\b/i.test(rawArtist);
+  let artist = genericChannel ? "" : rawArtist;
+  let albumOrMovie = cleanMovieOrAlbumName(clickedTrack?.album || "", songCore)
+    || extractAlbumOrMovieFromTitle(title, songCore, artist);
+
+  if (artist && albumOrMovie) {
+    return { songCore, artist, albumOrMovie };
+  }
+  return { songCore, artist, albumOrMovie };
+}
+
+function playSearchResultWithMix(clickedTrack, searchQuery = "") {
+  if (!clickedTrack) return;
+  const normalizedClicked = clickedTrack.videoId || clickedTrack.kind === "youtube"
+    ? { ...clickedTrack, kind: "youtube" }
+    : clickedTrack;
+  const cleanSeed = cleanDisplaySongName(normalizedClicked.title, searchQuery);
+  playQueueItem([normalizedClicked], 0, {
+    type: "search-mix",
+    usesQueue: true,
+    query: searchQuery,
+    label: `Mix · ${cleanSeed}`
+  });
+
+  const mixGen = searchMixGeneration;
+  searchMixAbortController = new AbortController();
+  const { signal } = searchMixAbortController;
+
+  void (async () => {
+    try {
+      const youtubeEnabled = enabledPlatformIds.has("youtube");
+      const clickedIsAudio = normalizedClicked.kind !== "youtube";
+      const pid = String(normalizedClicked.providerId || "").toLowerCase();
+
+      if (clickedIsAudio && pid === "podcasts") {
+        // Open Podcasts platform is hidden and disabled in the backend.
+        return;
+      }
+
+      if (clickedIsAudio && (normalizedClicked.isLive || pid === "radio")) {
+        const stations = await searchOpenRadioStations(searchQuery || cleanSeed, 8, signal);
+        if (mixGen !== searchMixGeneration || !spotubeQueue.length) return;
+        const tail = (Array.isArray(stations) ? stations : [])
+          .filter((st) => st.id !== normalizedClicked.id)
+          .slice(0, 7);
+        if (tail.length) {
+          spotubeQueue = [...spotubeQueue, ...tail];
+          renderExpandedQueue();
+          saveWebPlaybackSnapshot();
+        }
+        return;
+      }
+
+      const { songCore, artist, albumOrMovie } = await resolveWebSeedMetadata(normalizedClicked, signal);
+      if (mixGen !== searchMixGeneration) return;
+
+      const tasteMix = buildClientSearchRecommendationPlaylist(
+        [searchQuery, songCore, artist, albumOrMovie].filter(Boolean),
+        locationConfig
+      );
+      const genreQuery = tasteMix?.seedQueries?.[1] || tasteMix?.query || (artist ? `${artist} similar songs` : `${cleanSeed} mix`);
+
+      const filterYt = (list) => (Array.isArray(list) ? list : [])
+        .filter((item) =>
+          item?.videoId &&
+          item.embeddable !== false &&
+          !blockedYoutubeVideoIds.has(item.videoId) &&
+          isSingleMusicTrack(item)
+        )
+        .map((item) => ({ ...item, kind: "youtube" }));
+
+      const filterAudio = (list, allowPreviews) => (Array.isArray(list) ? list : [])
+        .filter((t) =>
+          Boolean(safeExternalUrl(t?.streamUrl, true)) &&
+          !t.isLive &&
+          t.providerId !== "catalog" &&
+          t.providerId !== "podcasts" &&
+          !(t.providerId === "archive" && youtubeEnabled) &&
+          !/\b(srimad|bhagavatam|swami|sermon|lecture|episodio|episode|chapter|audiobook|prayers?|oraciones|discourse)\b/i.test(String(t.title || "")) &&
+          (allowPreviews || !isTrackPreviewOnly(t))
+        );
+
+      const tasks = {
+        sameAlbumYt: youtubeEnabled && albumOrMovie
+          ? searchYoutubePublic(`${albumOrMovie} songs`, 8, signal, { embeddableOnly: true }).catch((e) => { if (e?.name === "AbortError") throw e; return []; })
+          : Promise.resolve([]),
+        relatedYt: youtubeEnabled && (artist || songCore)
+          ? searchYoutubePublic(`${artist || songCore} hit songs`, 10, signal, { embeddableOnly: true }).catch((e) => { if (e?.name === "AbortError") throw e; return []; })
+          : Promise.resolve([]),
+        genreYt: youtubeEnabled && genreQuery
+          ? searchYoutubePublic(buildMusicPlaylistQuery(genreQuery, tasteMix?.name || ""), 10, signal, { embeddableOnly: true }).catch((e) => { if (e?.name === "AbortError") throw e; return []; })
+          : Promise.resolve([]),
+        openAudio: (!youtubeEnabled || clickedIsAudio)
+          ? querySpotubeTracks(albumOrMovie || artist || genreQuery, { limit: 12, signal }).catch((e) => { if (e?.name === "AbortError") throw e; return []; })
+          : Promise.resolve([])
+      };
+
+      const [sameAlbumYt, relatedYt, genreYt, rawOpenAudio] = await Promise.all([
+        tasks.sameAlbumYt,
+        tasks.relatedYt,
+        tasks.genreYt,
+        tasks.openAudio
+      ]);
+      if (mixGen !== searchMixGeneration || !spotubeQueue.length) return;
+
+      const allowPreviews = !youtubeEnabled && showPreviewResults;
+      let cleanOpen = filterAudio(rawOpenAudio, false);
+      if (!cleanOpen.length && allowPreviews) {
+        cleanOpen = filterAudio(rawOpenAudio, true);
+      }
+
+      const sameAlbumOpen = (!youtubeEnabled && albumOrMovie)
+        ? cleanOpen.filter((t) => String(t.album || "").toLowerCase().includes(albumOrMovie.toLowerCase()))
+        : [];
+
+      const tail = interleaveSearchMixTail({
+        clickedTrack: normalizedClicked,
+        seedTitle: normalizedClicked.title,
+        seedArtist: artist || normalizedClicked.artist || "",
+        searchQuery,
+        sameAlbumTracks: [...filterYt(sameAlbumYt), ...sameAlbumOpen],
+        relatedTracks: filterYt(relatedYt),
+        genreTracks: filterYt(genreYt),
+        openAudioTracks: cleanOpen,
+        maxSize: 15
+      });
+
+      if (mixGen !== searchMixGeneration || !spotubeQueue.length || !tail.length) return;
+      const existingIds = new Set(spotubeQueue.map((item) => item.videoId || item.id));
+      const newTail = tail.filter((item) => {
+        const id = item.videoId || item.id;
+        if (existingIds.has(id)) return false;
+        if (spotubeQueue.some((existing) => isSameSongVariant(existing.title, item.title, existing.artist || existing.channel || "", searchQuery))) {
+          return false;
+        }
+        existingIds.add(id);
+        return true;
+      });
+      if (!newTail.length) return;
+      spotubeQueue = [...spotubeQueue, ...newTail];
+      renderExpandedQueue();
+      saveWebPlaybackSnapshot();
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        console.warn("Lowkey could not expand search mix:", err);
+      }
+    }
+  })();
 }
 
 function showYoutubeEmbedError(code, errVideoId) {
@@ -2096,6 +2323,7 @@ function startYoutubePlayback(ytTrack, { openFull = false, keepRetryCount = fals
   }
   playbackIntentToken += 1;
   youtubePendingPause = false;
+  youtubeVideoEnabled = false;
   if (!keepRetryCount) youtubeFallbackAttempts = 0;
   localAudio.pause();
   currentSource = "youtube";
@@ -2116,7 +2344,7 @@ function startYoutubePlayback(ytTrack, { openFull = false, keepRetryCount = fals
   youtubePlayerShell?.classList.remove("is-yt-playing");
   armYoutubeStallTimer(requestId);
   updatePlayerText(title, channel);
-  updatePlayerCover("#000");
+  updatePlayerCover("#000", posterUrl);
   updatePlayerTime("0:00", ytTrack.duration || "--:--");
   document.querySelectorAll(".player-progress").forEach((range) => {
     range.value = "0";
@@ -2557,6 +2785,7 @@ function showTrackRights(track) {
 
 function setTrack(index) {
   playbackIntentToken += 1;
+  cancelPendingSearchMix();
   stopYoutubeVideo();
   localAudio.pause();
   if (currentSource === "youtube" || currentSource === "local" || currentSource === "spotube") {
@@ -3040,7 +3269,7 @@ function loadSpotubeConfig() {
     const raw = localStorage.getItem(spotubeConfigKey);
     if (!raw) return { provider: "hybrid", bridgeUrl: "", jamendoClientId: "" };
     const parsed = JSON.parse(raw);
-    const provider = ["hybrid", "audius", "archive", "catalog", "bridge"].includes(parsed?.provider) ? parsed.provider : "hybrid";
+    const provider = ["hybrid", "audius", "archive", "bridge"].includes(parsed?.provider) ? parsed.provider : "hybrid";
     const bridgeUrl = typeof parsed?.bridgeUrl === "string" ? parsed.bridgeUrl.trim() : "";
     const jamendoClientId = typeof parsed?.jamendoClientId === "string" ? parsed.jamendoClientId.trim() : "";
     return { provider, bridgeUrl, jamendoClientId };
@@ -3068,7 +3297,6 @@ function updateSpotubeSettingsUi(statusMessage = null, isError = false) {
     hybrid: spotubeConfig.jamendoClientId ? "Connected · Open providers + Jamendo" : "Connected · Open providers",
     audius: "Connected · Audius full tracks",
     archive: "Connected · Internet Archive audio",
-    catalog: "Connected · Catalog previews",
     bridge: spotubeConfig.bridgeUrl ? "Bridge configured" : "Bridge URL needed"
   };
   spotubeConnectionState.textContent = labels[spotubeConfig.provider] || "Connected";
@@ -3083,18 +3311,51 @@ function searchJamendoTracks(query, limit = 8, signal) {
   return searchJamendoTracksRaw(query, limit, signal, spotubeConfig.jamendoClientId);
 }
 
-function searchCatalogTracks(query, limit = 10, signal) {
-  const storeCode = regionalPresetCatalog[locationConfig.location]?.storeCode || "";
-  return searchCatalogTracksRaw(query, limit, signal, storeCode);
+function searchCatalogTracks() {
+  // Catalog platform is hidden and disabled in the backend.
+  return Promise.resolve([]);
 }
 
 function searchBridgeTracks(query, limit = 12, signal) {
   return searchBridgeTracksRaw(query, limit, signal, spotubeConfig.bridgeUrl);
 }
 
-function searchPodcastTracks(query, limit = 8, signal) {
-  const storeCode = regionalPresetCatalog[locationConfig.location]?.storeCode || "";
-  return searchPodcastTracksRaw(query, limit, signal, storeCode);
+function searchPodcastTracks() {
+  // Open Podcasts platform is hidden and disabled in the backend.
+  return Promise.resolve([]);
+}
+
+const PLAYLIST_CUSTOMIZATIONS_KEY = "lowkey-playlist-customizations-v1";
+let activeHomePlaylistMeta = null;
+function loadPlaylistCustomizations() {
+  try {
+    const raw = localStorage.getItem(PLAYLIST_CUSTOMIZATIONS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+const playlistCustomizations = loadPlaylistCustomizations();
+function savePlaylistCustomizations() {
+  try {
+    localStorage.setItem(PLAYLIST_CUSTOMIZATIONS_KEY, JSON.stringify(playlistCustomizations));
+  } catch {}
+}
+function getEffectivePlaylistMeta(playlistMeta) {
+  if (!playlistMeta) return playlistMeta;
+  const key = String(playlistMeta.id || playlistMeta.name || "").trim().toLowerCase();
+  const custom = playlistCustomizations[key];
+  if (!custom) return playlistMeta;
+  return {
+    ...playlistMeta,
+    name: custom.customName || playlistMeta.name,
+    sourceMode: custom.sourceMode || "youtube_music"
+  };
+}
+function syncHomePlaylistCover(playlistMeta) {
+  if (!homePlaylistCover || !playlistMeta) return;
+  homePlaylistCover.innerHTML = buildPlaylistArtHtml(playlistMeta, 0);
 }
 
 async function querySpotubeTracks(query, { limit = 10, signal } = {}) {
@@ -3110,13 +3371,11 @@ async function querySpotubeTracks(query, { limit = 10, signal } = {}) {
   }
   if (provider === "audius") return searchAudiusTracks(query, limit, signal);
   if (provider === "archive") return searchArchiveTracks(query, Math.min(limit, 8), signal);
-  if (provider === "catalog") return searchCatalogTracks(query, limit, signal);
 
   const results = await Promise.allSettled([
-    searchAudiusTracks(query, Math.ceil(limit * 0.55), signal),
+    searchAudiusTracks(query, Math.ceil(limit * 0.6), signal),
     searchJamendoTracks(query, Math.ceil(limit * 0.45), signal),
-    searchArchiveTracks(query, Math.min(Math.ceil(limit * 0.45), 5), signal),
-    searchCatalogTracks(query, Math.ceil(limit * 0.5), signal)
+    searchArchiveTracks(query, Math.min(Math.ceil(limit * 0.45), 5), signal)
   ]);
   const aborted = results.find((res) => res.status === "rejected" && res.reason?.name === "AbortError");
   if (aborted) throw aborted.reason;
@@ -3124,8 +3383,7 @@ async function querySpotubeTracks(query, { limit = 10, signal } = {}) {
   const audiusTracks = results[0].status === "fulfilled" ? results[0].value : [];
   const jamendoTracks = results[1].status === "fulfilled" ? results[1].value : [];
   const archiveTracks = results[2].status === "fulfilled" ? results[2].value : [];
-  const catalogTracks = results[3].status === "fulfilled" ? results[3].value : [];
-  return [...audiusTracks, ...jamendoTracks, ...archiveTracks, ...catalogTracks];
+  return [...audiusTracks, ...jamendoTracks, ...archiveTracks];
 }
 
 function renderSpotubeTrackRows(container, listTracks, listKind) {
@@ -3203,14 +3461,17 @@ function buildMusicPlaylistQuery(rawQuery, fallbackName = "") {
   return `${base} official audio song`;
 }
 
-async function openAndStreamHomePlaylist(playlistMeta, { autoPlay = true, navigateHome = false } = {}) {
+async function openAndStreamHomePlaylist(playlistMeta, { autoPlay = false, navigateHome = false } = {}) {
   if (!playlistMeta) return;
+  activeHomePlaylistMeta = playlistMeta;
+  const effectiveMeta = getEffectivePlaylistMeta(playlistMeta);
+  const sourceMode = effectiveMeta.sourceMode || "youtube_music";
   const isRecommendedMix = Array.isArray(playlistMeta.seedQueries) && playlistMeta.seedQueries.length > 0;
   const youtubeEnabled = typeof isPlatformEnabled === "function" ? isPlatformEnabled("youtube") : true;
   const enabledSig = typeof getEnabledSearchPlatforms === "function"
     ? getEnabledSearchPlatforms().map((p) => p.id).join(",")
     : "all";
-  const filterSig = `${youtubeEnabled ? 1 : 0}:${youtubeEmbeddableOnly ? 1 : 0}:${showPreviewResults ? 1 : 0}:${enabledSig}`;
+  const filterSig = `${sourceMode}:${youtubeEnabled ? 1 : 0}:${youtubeEmbeddableOnly ? 1 : 0}:${enabledSig}`;
   const baseKey = isRecommendedMix
     ? `recommended:${playlistMeta.id}`
     : (playlistMeta.id ? `audius:${playlistMeta.id}` : `mood:${playlistMeta.name}`);
@@ -3223,10 +3484,13 @@ async function openAndStreamHomePlaylist(playlistMeta, { autoPlay = true, naviga
   }
 
   homePlaylistPanel.hidden = false;
+  if (homePlaylistEditBar) homePlaylistEditBar.hidden = true;
+  const sourceLabel = sourceMode === "open_audio" ? "OPEN AUDIO" : (sourceMode === "hybrid" ? "YOUTUBE MUSIC · HYBRID" : "YOUTUBE MUSIC");
   homePlaylistEyebrow.textContent = isRecommendedMix
-    ? `JUST FOR YOU · ${String(playlistMeta.mood || "TAILORED").toUpperCase()}`
-    : (youtubeEnabled ? "HOME PLAYLIST · YOUTUBE SONGS" : "HOME PLAYLIST · OPEN AUDIO");
-  homePlaylistTitle.textContent = playlistMeta.name;
+    ? `${sourceLabel} · ${String(playlistMeta.mood || "TAILORED").toUpperCase()}`
+    : sourceLabel;
+  homePlaylistTitle.textContent = effectiveMeta.name;
+  syncHomePlaylistCover(effectiveMeta);
   homePlaylistStatus.dataset.error = "false";
 
   if (playlistTrackCache.has(cacheKey)) {
@@ -3256,7 +3520,7 @@ async function openAndStreamHomePlaylist(playlistMeta, { autoPlay = true, naviga
     let loaded = [];
     const excludedSet = new Set(Array.isArray(playlistMeta.excludedTrackKeys) ? playlistMeta.excludedTrackKeys : []);
 
-    if (youtubeEnabled) {
+    if (sourceMode !== "open_audio" && youtubeEnabled) {
       const seeds = isRecommendedMix
         ? playlistMeta.seedQueries.slice(0, 4)
         : [playlistMeta.query || playlistMeta.name];
@@ -3513,7 +3777,7 @@ function renderSettingsLocationUi() {
   if (locationStatus) {
     locationStatus.textContent = loc === "global"
       ? `Global preferences active (${eraText}). Select a country above for region-tuned mixes.`
-      : `${preset.label} (${styles.join(", ") || "Regional"} · ${eraText}) is active across Home, Discover, Library, and Just For You mixes.`;
+      : `${preset.label} (${styles.join(", ") || "Regional"} · ${eraText}) is active across Home, Library, and Just For You mixes.`;
   }
 }
 
@@ -3974,8 +4238,17 @@ function getCurrentActiveTrack() {
 }
 
 function syncExpandedPlayerActions() {
-  if (!expandedDownloadButton) return;
   const active = getCurrentActiveTrack();
+  const isYtActive = Boolean(active?.videoId || currentSource === "youtube");
+  if (expandedVideoToggle) {
+    expandedVideoToggle.hidden = !isYtActive;
+    expandedVideoToggle.setAttribute("aria-pressed", String(youtubeVideoEnabled));
+    expandedVideoToggle.classList.toggle("is-saved", youtubeVideoEnabled);
+    const vLabel = youtubeVideoEnabled ? "Switch back to audio mode" : "Switch to HD YouTube video";
+    expandedVideoToggle.setAttribute("aria-label", vLabel);
+    expandedVideoToggle.title = youtubeVideoEnabled ? "HD Video active — switch back to audio mode" : "Audio mode — switch to HD YouTube video";
+  }
+  if (!expandedDownloadButton) return;
   if (!active || active.videoId) {
     expandedDownloadButton.disabled = Boolean(active?.videoId);
     expandedDownloadButton.classList.remove("is-saved");
@@ -3998,6 +4271,15 @@ function syncExpandedPlayerActions() {
   expandedDownloadButton.setAttribute("aria-label", label);
   expandedDownloadButton.title = label;
 }
+
+expandedVideoToggle?.addEventListener("click", () => {
+  if (currentSource !== "youtube") return;
+  youtubeVideoEnabled = !youtubeVideoEnabled;
+  syncYoutubePlayerShellPosition();
+  syncExpandedPlayerActions();
+  applyYoutubeVideoQuality({ flushBuffer: youtubeVideoEnabled });
+  showToast(youtubeVideoEnabled ? "Video ON — upgrading stream to HD" : "Audio mode active");
+});
 
 async function addTrackToQueue(rawTrack) {
   if (!rawTrack) return;
@@ -4206,7 +4488,8 @@ async function searchYoutubePublic(query, limit = 8, signal, { embeddableOnly = 
             redistributionAllowed: null
           };
         });
-      if (mapped.length || lastYoutubeFilteredBlockedCount > 0) {
+      const filteredNonMusicCount = Number(payload?.filteredNonMusicCount) || 0;
+      if (mapped.length || lastYoutubeFilteredBlockedCount > 0 || filteredNonMusicCount > 0) {
         return mapped;
       }
     } catch (error) {
@@ -4313,7 +4596,7 @@ function getBucketTrackCount(platformId) {
   }
   if (platformId === "spotube") {
     const bridgeCount = (lastSearchBuckets.spotube || []).length;
-    const openCount = ["audius", "archive", "jamendo", "catalog"]
+    const openCount = ["audius", "archive", "jamendo"]
       .filter((id) => isPlatformEnabled(id))
       .reduce((sum, id) => sum + (lastSearchBuckets[id]?.length || 0), 0);
     return bridgeCount + openCount;
@@ -4419,7 +4702,7 @@ function applySearchPlatformView(query, platform = activeSearchPlatform, { pendi
     ? `Results for “${query}”`
     : `${platformLabel} results for “${query}”`;
 
-  const enabledOrder = ["local", "youtube", "audius", "radio", "archive", "podcasts", "musicbrainz", "catalog", "jamendo", "spotube"]
+  const enabledOrder = ["youtube", "spotube", "audius", "archive", "radio", "musicbrainz", "jamendo"]
     .filter((id) => isPlatformEnabled(id));
 
   let visibleTracks = [];
@@ -4427,28 +4710,27 @@ function applySearchPlatformView(query, platform = activeSearchPlatform, { pendi
     const orderedBuckets = enabledOrder.map((id) => lastSearchBuckets[id] || []);
     visibleTracks = interleaveSearchBuckets(orderedBuckets, 48);
   } else if (platform === "spotube") {
-    const spotubeOpen = ["audius", "archive", "jamendo", "catalog"]
+    const spotubeOpen = ["audius", "archive", "jamendo"]
       .filter((id) => isPlatformEnabled(id))
       .map((id) => lastSearchBuckets[id] || []);
     visibleTracks = interleaveSearchBuckets([...(lastSearchBuckets.spotube?.length ? [lastSearchBuckets.spotube] : []), ...spotubeOpen], 36);
   } else {
     visibleTracks = [...(lastSearchBuckets[platform] || [])];
   }
-
-  const beforePreviewFilterCount = visibleTracks.length;
-  if (!showPreviewResults) {
-    visibleTracks = visibleTracks.filter((track) => !isTrackPreviewOnly(track));
-  }
+  visibleTracks = visibleTracks.filter((track) =>
+    track?.providerId !== "catalog" &&
+    track?.providerId !== "podcasts" &&
+    track?.providerId !== "local" &&
+    !isTrackPreviewOnly(track)
+  );
 
   lastSearchTracks = visibleTracks;
-  const includePlaylists = platform === "all" || platform === "spotube" || platform === "audius" || platform === "local";
+  const includePlaylists = platform === "all" || platform === "spotube" || platform === "audius";
   renderSearchPlaylistChips(includePlaylists ? lastSearchPlaylists : []);
   if (searchTrackResults) {
     searchTrackResults.hidden = false;
     if (!visibleTracks.length && pendingLabels.length > 0) {
       searchTrackResults.innerHTML = `<div class="empty-state">Searching ${escapeHtml(pendingLabels.slice(0, 3).join(", "))}…</div>`;
-    } else if (!visibleTracks.length && !showPreviewResults && beforePreviewFilterCount > 0) {
-      searchTrackResults.innerHTML = '<div class="empty-state">Only 30-second preview tracks matched here. Turn <strong>30s preview</strong> on above to show them.</div>';
     } else if (!visibleTracks.length && platform === "youtube" && youtubeEmbeddableOnly && lastYoutubeFilteredBlockedCount > 0) {
       searchTrackResults.innerHTML = `<div class="empty-state">All ${lastYoutubeFilteredBlockedCount} YouTube results were restricted from embedded playback. Toggle <strong>Restriction-free</strong> off above to view links.</div>`;
     } else {
@@ -4653,24 +4935,15 @@ async function executeGlobalSearch(rawQuery, { navigate = true } = {}) {
   inFlightSearchKey = requestKey;
   searchResultsStatus.dataset.error = "false";
 
-  const shouldRun = (id) => isPlatformEnabled(id) && (platform === "all" || platform === id || (platform === "spotube" && ["audius", "archive", "jamendo", "catalog"].includes(id)));
+  const shouldRun = (id) => isPlatformEnabled(id) && (platform === "all" || platform === id || (platform === "spotube" && ["audius", "archive", "jamendo"].includes(id)));
   const tasks = [];
   const nextBuckets = {};
 
-  if (shouldRun("local")) {
-    nextBuckets.local = buildLocalLibrarySearchItems(lower);
-  }
   if (shouldRun("youtube")) {
     tasks.push(["youtube", "YouTube", searchYoutubePublic(query, platform === "youtube" ? 10 : 7, signal)]);
   }
   if (shouldRun("audius")) {
     tasks.push(["audius", "Audius", searchAudiusTracks(query, platform === "audius" ? 12 : 7, signal)]);
-  }
-  if (shouldRun("catalog")) {
-    tasks.push(["catalog", "Catalog", searchCatalogTracks(query, platform === "catalog" ? 12 : 6, signal)]);
-  }
-  if (shouldRun("podcasts")) {
-    tasks.push(["podcasts", "Podcasts", searchPodcastTracks(query, platform === "podcasts" ? 10 : 5, signal)]);
   }
   if (shouldRun("radio")) {
     tasks.push(["radio", "Open Radio", searchOpenRadioStations(query, platform === "radio" ? 12 : 6, signal)]);
@@ -4689,8 +4962,7 @@ async function executeGlobalSearch(rawQuery, { navigate = true } = {}) {
   }
 
   const runPlaylists = (isPlatformEnabled("spotube") || isPlatformEnabled("audius"))
-    && (platform === "all" || platform === "spotube" || platform === "audius")
-    && spotubeConfig.provider !== "catalog";
+    && (platform === "all" || platform === "spotube" || platform === "audius");
 
   const pendingMap = new Map(tasks.map(([id, label]) => [id, label]));
   let remotePlaylistsList = [];
@@ -4817,14 +5089,15 @@ function handleSpotubeListClick(event, listTracks, context) {
       return;
     }
     if (context?.type === "search") {
-      void recordBackendSearchEvent(searchInput.value.trim() || track.title, "play", track);
+      const q = searchInput.value.trim() || track.title;
+      void recordBackendSearchEvent(q, "play", track);
+      playSearchResultWithMix(track, q);
+      return;
     }
-    const ytPool = context?.type === "search" && lastSearchYoutubeTracks.length
-      ? lastSearchYoutubeTracks
-      : listTracks.filter((item) => item.kind === "youtube");
+    const ytPool = listTracks.filter((item) => item.kind === "youtube");
     const ytIdx = Math.max(0, ytPool.findIndex((item) => item.videoId === track.videoId));
     const ytQueue = ytPool.map((item) => ({ ...item, kind: "youtube" }));
-    playQueueItem(ytQueue, ytIdx, context?.type === "search" ? { type: "youtube-search", usesQueue: true } : context);
+    playQueueItem(ytQueue, ytIdx, context);
     return;
   }
   if (track.needsStreamResolve && !track.streamUrl) {
@@ -4840,7 +5113,11 @@ function handleSpotubeListClick(event, listTracks, context) {
         track.needsStreamResolve = false;
         if (playable.artworkUrl) track.artworkUrl = playable.artworkUrl;
         renderSpotubeTrackRows(searchTrackResults, lastSearchTracks, "search");
-        playSpotubeTrack(listTracks, idx, context);
+        if (context?.type === "search") {
+          playSearchResultWithMix(track, searchInput.value.trim());
+        } else {
+          playSpotubeTrack(listTracks, idx, context);
+        }
       })
       .catch(() => {
         showToast("Could not resolve audio stream right now.");
@@ -4862,7 +5139,10 @@ function handleSpotubeListClick(event, listTracks, context) {
     return;
   }
   if (context?.type === "search") {
-    void recordBackendSearchEvent(searchInput.value.trim() || track.title, "play", track);
+    const q = searchInput.value.trim() || track.title;
+    void recordBackendSearchEvent(q, "play", track);
+    playSearchResultWithMix(track, q);
+    return;
   }
   playSpotubeTrack(listTracks, idx, context);
 }
@@ -5042,9 +5322,9 @@ searchYoutubeResults?.addEventListener("click", (event) => {
     setPlaying(!playing);
     return;
   }
-  void recordBackendSearchEvent(searchInput.value.trim() || track.title, "play", track);
-  const ytQueue = lastSearchYoutubeTracks.map((item) => ({ ...item, kind: "youtube" }));
-  playQueueItem(ytQueue, ytIdx, { type: "youtube-search", usesQueue: true });
+  const q = searchInput.value.trim() || track.title;
+  void recordBackendSearchEvent(q, "play", track);
+  playSearchResultWithMix(track, q);
 });
 
 if (youtubeApiKeyInput) youtubeApiKeyInput.value = youtubeApiKey;
@@ -5103,6 +5383,46 @@ homePlaylistPlayAllButton.addEventListener("click", () => {
   }
 });
 
+homePlaylistAddQueueButton?.addEventListener("click", () => {
+  if (!homePanelTracks.length) return;
+  if (!spotubeQueue.length) {
+    playQueueItem(homePanelTracks, 0, { type: "home-playlist", key: activeHomePlaylistKey });
+    return;
+  }
+  const existingIds = new Set(spotubeQueue.map((item) => item.videoId || item.id));
+  const additions = homePanelTracks.filter((item) => !existingIds.has(item.videoId || item.id));
+  const finalAdd = additions.length ? additions : homePanelTracks;
+  spotubeQueue = [...spotubeQueue, ...finalAdd];
+  renderExpandedQueue();
+  saveWebPlaybackSnapshot();
+  showToast(`Added ${finalAdd.length} songs to queue.`);
+});
+
+homePlaylistEditButton?.addEventListener("click", () => {
+  if (!activeHomePlaylistMeta || !homePlaylistEditBar) return;
+  const eff = getEffectivePlaylistMeta(activeHomePlaylistMeta);
+  if (homePlaylistEditName) homePlaylistEditName.value = eff.name || "";
+  if (homePlaylistEditSource) homePlaylistEditSource.value = eff.sourceMode || "youtube_music";
+  homePlaylistEditBar.hidden = !homePlaylistEditBar.hidden;
+  if (!homePlaylistEditBar.hidden) homePlaylistEditName?.focus();
+});
+
+homePlaylistEditCancel?.addEventListener("click", () => {
+  if (homePlaylistEditBar) homePlaylistEditBar.hidden = true;
+});
+
+homePlaylistEditSave?.addEventListener("click", () => {
+  if (!activeHomePlaylistMeta) return;
+  const key = String(activeHomePlaylistMeta.id || activeHomePlaylistMeta.name || "").trim().toLowerCase();
+  const nextName = (homePlaylistEditName?.value || "").trim().slice(0, 42) || activeHomePlaylistMeta.name;
+  const nextSource = homePlaylistEditSource?.value || "youtube_music";
+  playlistCustomizations[key] = { customName: nextName, sourceMode: nextSource };
+  savePlaylistCustomizations();
+  if (homePlaylistEditBar) homePlaylistEditBar.hidden = true;
+  showToast(`Saved playlist “${nextName}”.`);
+  void openAndStreamHomePlaylist(activeHomePlaylistMeta, { autoPlay: false });
+});
+
 homePlaylistCloseButton.addEventListener("click", () => {
   homePlaylistPanel.hidden = true;
   activeHomePlaylistKey = null;
@@ -5113,14 +5433,14 @@ spotubeHomePlaylistsContainer.addEventListener("click", (event) => {
   const card = event.target.closest("[data-spotube-home-index]");
   if (!card) return;
   const playlist = spotubeHomePlaylists[Number(card.dataset.spotubeHomeIndex)];
-  if (playlist) void openAndStreamHomePlaylist(playlist, { autoPlay: true });
+  if (playlist) void openAndStreamHomePlaylist(playlist, { autoPlay: false });
 });
 
 recommendedHomePlaylistsContainer?.addEventListener("click", (event) => {
   const card = event.target.closest("[data-recommended-home-index]");
   if (!card) return;
   const playlist = renderedRecommendedPlaylists[Number(card.dataset.recommendedHomeIndex)];
-  if (playlist) void openAndStreamHomePlaylist(playlist, { autoPlay: true });
+  if (playlist) void openAndStreamHomePlaylist(playlist, { autoPlay: false });
 });
 
 refreshRecommendedHomeButton?.addEventListener("click", () => {
@@ -5329,10 +5649,9 @@ spotubeProviderSelect.addEventListener("change", () => {
   saveSpotubeConfig();
   playlistTrackCache.clear();
   const messages = {
-    hybrid: "Spotube is using Audius, Internet Archive + Catalog open providers.",
+    hybrid: "Spotube is using Audius + Internet Archive open providers.",
     audius: "Spotube is using Audius full-length open audio streams.",
     archive: "Spotube is using Internet Archive full-length open audio.",
-    catalog: "Spotube is using Music Catalog 30-second previews.",
     bridge: "Enter your local Spotube Bridge URL below and click Connect & test."
   };
   updateSpotubeSettingsUi(messages[spotubeConfig.provider], false);
@@ -5554,7 +5873,7 @@ localAudio.addEventListener("pause", () => {
   }
 });
 localAudio.addEventListener("ended", () => {
-  if (repeatEnabled && (currentSource === "local" || currentSource === "spotube")) {
+  if (repeatMode === "one" && (currentSource === "local" || currentSource === "spotube")) {
     localAudio.currentTime = 0;
     localAudio.play().catch((error) => {
       console.error("Lowkey could not repeat audio:", error);
@@ -5562,7 +5881,15 @@ localAudio.addEventListener("ended", () => {
     });
     return;
   }
-  playAdjacentTrack(1);
+  if (repeatMode === "all") {
+    playAdjacentTrack(1);
+    return;
+  }
+  localAudio.pause();
+  localAudio.currentTime = 0;
+  stopPlaybackProgressUpdates();
+  updatePlayButton(false);
+  updatePlayerProgress();
 });
 localAudio.addEventListener("error", () => {
   if ((currentSource === "local" || currentSource === "spotube") && localAudio.error) {
@@ -5903,6 +6230,7 @@ expandedRightsButton?.addEventListener("click", () => {
   if (active) showTrackRights(active);
 });
 expandedQueueClearButton?.addEventListener("click", () => {
+  cancelPendingSearchMix();
   if (!spotubeQueue.length) return;
   if (currentSource === "spotube" && spotubeQueue[currentSpotubeIndex]) {
     spotubeQueue = [{ ...spotubeQueue[currentSpotubeIndex] }];
@@ -6044,21 +6372,79 @@ function speakerIconSvg(volume) {
   return '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 6.2H5L8.2 3.5V12.5L5 9.8H2.5V6.2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M10.5 5.8C11.3 6.6 11.3 9.4 10.5 10.2M12.4 4.1C13.9 5.7 13.9 10.3 12.4 11.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 }
 
+const AUDIO_SETTINGS_KEY = "lowkey-audio-settings-v1";
+function loadAudioSettings() {
+  try {
+    const raw = localStorage.getItem(AUDIO_SETTINGS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return {
+      profileId: getAudioSoundProfile(parsed?.profileId).id,
+      antiDistortion: parsed?.antiDistortion !== false,
+      dataSaver: Boolean(parsed?.dataSaver)
+    };
+  } catch {
+    return { profileId: "balanced", antiDistortion: true, dataSaver: false };
+  }
+}
+const audioSettings = loadAudioSettings();
+function saveAudioSettings() {
+  try {
+    localStorage.setItem(AUDIO_SETTINGS_KEY, JSON.stringify(audioSettings));
+  } catch {}
+}
+function syncAudioSettingsUi() {
+  const statusEl = document.querySelector("#audio-quality-state");
+  const descEl = document.querySelector("#audio-profile-description");
+  const profile = getAudioSoundProfile(audioSettings.profileId);
+  if (statusEl) {
+    statusEl.textContent = `${profile.label} · ${audioSettings.antiDistortion ? "Limiter ON" : "Limiter OFF"}${audioSettings.dataSaver ? " · Data Saver" : " · Full quality"}`;
+  }
+  if (descEl) descEl.textContent = profile.description;
+  const selectEl = document.querySelector("#audio-profile-select");
+  if (selectEl) selectEl.value = profile.id;
+  const antiDistEl = document.querySelector("#audio-anti-distortion-toggle");
+  if (antiDistEl) antiDistEl.checked = audioSettings.antiDistortion;
+  const dataSaverEl = document.querySelector("#audio-data-saver-toggle");
+  if (dataSaverEl) dataSaverEl.checked = audioSettings.dataSaver;
+}
+document.querySelector("#audio-profile-select")?.addEventListener("change", (event) => {
+  audioSettings.profileId = getAudioSoundProfile(event.target.value).id;
+  saveAudioSettings();
+  syncAudioSettingsUi();
+  showToast(`Sound profile: ${getAudioSoundProfile(audioSettings.profileId).label}`);
+});
+document.querySelector("#audio-anti-distortion-toggle")?.addEventListener("change", (event) => {
+  audioSettings.antiDistortion = Boolean(event.target.checked);
+  saveAudioSettings();
+  syncAudioSettingsUi();
+  applyPlayerVolume(currentVolume, { persist: false });
+  showToast(audioSettings.antiDistortion ? "Anti-distortion limiter ON" : "Anti-distortion limiter OFF");
+});
+document.querySelector("#audio-data-saver-toggle")?.addEventListener("change", (event) => {
+  audioSettings.dataSaver = Boolean(event.target.checked);
+  saveAudioSettings();
+  syncAudioSettingsUi();
+  if (currentSource === "youtube") applyYoutubeVideoQuality();
+  showToast(audioSettings.dataSaver ? "Audio Data Saver ON" : "Full audio quality ON");
+});
+syncAudioSettingsUi();
+
 function applyPlayerVolume(nextValue, { persist = true } = {}) {
   const volume = Math.max(0, Math.min(100, Math.round(Number(nextValue) || 0)));
   currentVolume = volume;
   const muted = volume === 0;
   if (!muted) lastAudibleVolume = volume;
+  const mappedGain = mapAudioVolumeToGain(volume, audioSettings.antiDistortion);
 
   localAudio.muted = muted;
-  localAudio.volume = volume / 100;
+  localAudio.volume = muted ? 0 : mappedGain;
   if (currentSource === "youtube" && youtubePlayerReady && youtubePlayer) {
     if (muted) {
       youtubePlayer.mute?.();
       youtubePlayer.setVolume?.(0);
     } else {
       youtubePlayer.unMute?.();
-      youtubePlayer.setVolume?.(volume);
+      youtubePlayer.setVolume?.(Math.round(mappedGain * 100));
     }
   }
 
@@ -6164,7 +6550,7 @@ document.addEventListener("visibilitychange", () => {
   schedulePlaybackProgressUpdate();
 });
 
-trackList.addEventListener("click", (event) => {
+trackList?.addEventListener("click", (event) => {
   const queueBtn = event.target.closest("[data-discover-queue]");
   if (queueBtn) {
     const track = tracks[Number(queueBtn.dataset.discoverQueue)];
@@ -6428,13 +6814,33 @@ function syncPlaybackModeButtons() {
       labelEl.textContent = shuffleEnabled ? "Shuffle · On" : "Shuffle · Off";
     }
   });
+  const REPEAT_SVG_ALL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" /></svg>';
+  const REPEAT_SVG_ONE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" /><path d="M10.8 10.2l1.4-1.2v6" /><line x1="10.4" y1="15" x2="14" y2="15" /></svg>';
+  const isRepeatActive = repeatMode !== "off";
+  const isRepeatOne = repeatMode === "one";
+  const repeatTitle = repeatMode === "all"
+    ? "Repeat Playlist — repeats whole playlist (click for Repeat One)"
+    : repeatMode === "one"
+      ? "Repeat One — repeats same song (click to turn off)"
+      : "Repeat Off — stops after current song (click for Repeat Playlist)";
+  const repeatAria = repeatMode === "all"
+    ? "Repeat Whole Playlist"
+    : repeatMode === "one"
+      ? "Repeat Same Song"
+      : "Repeat Off — stops after song";
   document.querySelectorAll(".repeat-button").forEach((repeatButton) => {
-    repeatButton.classList.toggle("enabled", repeatEnabled);
-    repeatButton.setAttribute("aria-pressed", String(repeatEnabled));
-    repeatButton.title = repeatEnabled ? "Repeat ON (click to turn off)" : "Repeat OFF (click to turn on)";
+    repeatButton.classList.toggle("enabled", isRepeatActive);
+    repeatButton.classList.toggle("is-repeat-one", isRepeatOne);
+    repeatButton.setAttribute("aria-pressed", String(isRepeatActive));
+    repeatButton.setAttribute("aria-label", repeatAria);
+    repeatButton.title = repeatTitle;
+    const glyphEl = repeatButton.querySelector(".repeat-glyph");
+    if (glyphEl) {
+      glyphEl.innerHTML = isRepeatOne ? REPEAT_SVG_ONE : REPEAT_SVG_ALL;
+    }
     const labelEl = repeatButton.querySelector(".mode-pill-label");
     if (labelEl) {
-      labelEl.textContent = repeatEnabled ? "Repeat · On" : "Repeat · Off";
+      labelEl.textContent = repeatMode === "all" ? "Repeat · All" : isRepeatOne ? "Repeat · 1" : "Repeat · Off";
     }
   });
 }
@@ -6447,9 +6853,14 @@ document.querySelectorAll(".shuffle-button").forEach((button) => button.addEvent
   showToast(shuffleEnabled ? "Shuffle enabled for queue & playlists." : "Shuffle turned off.");
 }));
 document.querySelectorAll(".repeat-button").forEach((button) => button.addEventListener("click", () => {
-  repeatEnabled = !repeatEnabled;
+  repeatMode = nextRepeatMode(repeatMode);
   syncPlaybackModeButtons();
-  showToast(repeatEnabled ? "Repeat enabled — current song will loop." : "Repeat turned off.");
+  const msg = repeatMode === "all"
+    ? "Repeat Playlist — whole playlist will repeat."
+    : repeatMode === "one"
+      ? "Repeat One — current song will repeat."
+      : "Repeat off — stops after current song finishes.";
+  showToast(msg);
 }));
 document.querySelectorAll(".text-button").forEach((button) => button.addEventListener("click", () => showToast("Premium is coming soon.")));
 document.querySelector(".queue-button").addEventListener("click", () => {
@@ -6647,7 +7058,7 @@ installButton.addEventListener("click", async () => {
 
 const pageLinks = document.querySelectorAll("[data-page-link]");
 function showPage(pageName) {
-  const validPages = ["home", "search", "discover", "library", "local", "settings"];
+  const validPages = ["home", "search", "library", "local", "settings"];
   const page = validPages.includes(pageName) ? pageName : "home";
   if (headerSearchEl) {
     headerSearchEl.hidden = page === "local";
@@ -6716,8 +7127,21 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
     }
   };
 
+  const UPDATE_CHECK_STALE_MS = 15 * 60 * 1000;
+  const UPDATE_POLL_INTERVAL_MS = 30 * 60 * 1000;
+  const DISMISSED_REMINDER_KEY = "lowkey.web.remindedUpdateVersion";
+  let lastCheckedAt = 0;
+  let updateCheckInFlight = false;
+  let remindedVersion = "";
+  try {
+    remindedVersion = window.localStorage.getItem(DISMISSED_REMINDER_KEY) || "";
+  } catch {}
+
   const checkGitHubUpdates = async ({ userInitiated = false } = {}) => {
     if (!statusEl || !checkBtn) return;
+    if (updateCheckInFlight && !userInitiated) return;
+    updateCheckInFlight = true;
+    lastCheckedAt = Date.now();
     checkBtn.disabled = true;
     statusEl.dataset.error = "false";
     if (connBadge) connBadge.textContent = "Checking GitHub…";
@@ -6761,7 +7185,11 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
       if (latestCommitSha) parts.push(`[${latestCommitSha}] ${latestCommitMsg}`);
       statusEl.textContent = parts.join(" · ");
 
-      if (webHasUpdate && !userInitiated) {
+      if (webHasUpdate && !userInitiated && remoteWebVersion !== remindedVersion) {
+        remindedVersion = remoteWebVersion;
+        try {
+          window.localStorage.setItem(DISMISSED_REMINDER_KEY, remoteWebVersion);
+        } catch {}
         showToast(`New Lowkey update (${remoteWebVersion}) found on GitHub. Open Settings to apply.`);
       }
     } catch (error) {
@@ -6769,6 +7197,7 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
       statusEl.dataset.error = "true";
       statusEl.textContent = `GitHub check unavailable (${error?.message || "network error"}). Installed: ${APP_VERSION}.`;
     } finally {
+      updateCheckInFlight = false;
       checkBtn.disabled = false;
     }
   };
@@ -6798,4 +7227,15 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   setTimeout(() => {
     void checkGitHubUpdates({ userInitiated: false });
   }, 1500);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && Date.now() - lastCheckedAt >= UPDATE_CHECK_STALE_MS) {
+      void checkGitHubUpdates({ userInitiated: false });
+    }
+  });
+  window.setInterval(() => {
+    if (document.visibilityState === "visible") {
+      void checkGitHubUpdates({ userInitiated: false });
+    }
+  }, UPDATE_POLL_INTERVAL_MS);
 })();

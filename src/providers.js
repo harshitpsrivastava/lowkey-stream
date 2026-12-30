@@ -1,5 +1,12 @@
 import { spotubeTrackColors, userPlaylistColors } from "./config.js";
-import { fetchJsonWithTimeout, formatDuration, isHostCoolingDown, markHostCooldown, safeExternalUrl } from "./utils.js";
+import {
+  fetchJsonWithTimeout,
+  formatDuration,
+  isHostCoolingDown,
+  isMusicYoutubeCandidate,
+  markHostCooldown,
+  safeExternalUrl
+} from "./utils.js";
 
 export const audiusHosts = [
   "https://api.audius.co",
@@ -57,9 +64,10 @@ export function normalizeAudiusTrack(item, index = 0) {
 }
 
 export function normalizeCatalogTrack(item, index = 0) {
-  if (!item?.previewUrl) return null;
+  const streamUrl = safeExternalUrl(item?.previewUrl);
+  if (!streamUrl) return null;
   const durationSeconds = Number.isFinite(item.trackTimeMillis) ? Math.round(item.trackTimeMillis / 1000) : NaN;
-  const artworkUrl = typeof item.artworkUrl100 === "string"
+  const rawArt = typeof item.artworkUrl100 === "string"
     ? item.artworkUrl100.replace(/100x100bb/i, "300x300bb")
     : null;
   return {
@@ -69,14 +77,14 @@ export function normalizeCatalogTrack(item, index = 0) {
     album: item.collectionName || "Music catalog",
     durationSeconds,
     duration: Number.isFinite(durationSeconds) ? formatDuration(durationSeconds) : "0:30",
-    streamUrl: item.previewUrl,
-    artworkUrl,
+    streamUrl,
+    artworkUrl: safeExternalUrl(rawArt),
     color: spotubeTrackColors[index % spotubeTrackColors.length],
     symbol: "♫",
     provider: "Spotube · Catalog",
     providerId: "catalog",
     streamKind: "30s preview",
-    sourceUrl: item.trackViewUrl || null,
+    sourceUrl: safeExternalUrl(item.trackViewUrl),
     rightsHolder: item.artistName || null,
     licenseName: "Catalog 30-second preview",
     redistributionAllowed: false
@@ -245,13 +253,9 @@ export async function searchJamendoTracks(query, limit = 8, signal, jamendoClien
     .filter(Boolean);
 }
 
-export async function searchCatalogTracks(query, limit = 10, signal, storeCode = "") {
-  const countryParam = storeCode ? `&country=${encodeURIComponent(storeCode)}` : "";
-  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song${countryParam}&limit=${limit}`;
-  const payload = await fetchJsonWithTimeout(url, signal, 4500);
-  return (Array.isArray(payload?.results) ? payload.results : [])
-    .map((item, idx) => normalizeCatalogTrack(item, idx))
-    .filter(Boolean);
+export async function searchCatalogTracks() {
+  // Catalog platform is hidden and disabled in the backend so no catalog tracks or metadata are fetched.
+  return [];
 }
 
 export async function searchBridgeTracks(query, limit = 12, signal, bridgeUrl = "") {
@@ -355,41 +359,9 @@ export async function searchOpenRadioStations(query, limit = 8, signal) {
     .slice(0, limit);
 }
 
-export async function searchPodcastTracks(query, limit = 8, signal, storeCode = "") {
-  const cleanQuery = String(query || "").trim();
-  if (!cleanQuery) return [];
-  const countryParam = storeCode ? `&country=${encodeURIComponent(storeCode)}` : "";
-  const url = `https://itunes.apple.com/search?term=${encodeURIComponent(cleanQuery)}&media=podcast&entity=podcastEpisode${countryParam}&limit=${limit}`;
-  const payload = await fetchJsonWithTimeout(url, signal, 4500);
-  const results = Array.isArray(payload?.results) ? payload.results : [];
-  return results
-    .map((item, idx) => {
-      const streamUrl = safeExternalUrl(item?.episodeUrl || item?.previewUrl);
-      if (!streamUrl) return null;
-      const durationSeconds = Number.isFinite(item?.trackTimeMillis) ? Math.round(item.trackTimeMillis / 1000) : NaN;
-      const artworkUrl = safeExternalUrl(item?.artworkUrl600 || item?.artworkUrl160 || item?.artworkUrl60);
-      return {
-        id: `podcast-${item.trackId || idx}`,
-        title: item.trackName || "Podcast Episode",
-        artist: item.collectionName || "Open Podcast",
-        album: "Open Podcasts",
-        durationSeconds,
-        duration: Number.isFinite(durationSeconds) ? formatDuration(durationSeconds) : "Episode",
-        streamUrl,
-        artworkUrl,
-        color: spotubeTrackColors[idx % spotubeTrackColors.length],
-        symbol: "🎙",
-        provider: "Open Podcasts",
-        providerId: "podcasts",
-        streamKind: "Podcast",
-        sourceUrl: safeExternalUrl(item.trackViewUrl || item.collectionViewUrl) || streamUrl,
-        rightsHolder: item.collectionName || null,
-        licenseName: "Open Podcast RSS Audio Feed",
-        redistributionAllowed: null
-      };
-    })
-    .filter(Boolean)
-    .slice(0, limit);
+export async function searchPodcastTracks() {
+  // Open Podcasts platform is hidden and disabled in the backend.
+  return [];
 }
 
 export async function searchMusicBrainzTracks(query, limit = 8, signal) {
@@ -476,6 +448,7 @@ export function normalizePipedVideoItem(item) {
     channelId,
     channelUrl: channelId ? `https://www.youtube.com/channel/${channelId}` : null,
     album: "YouTube Music",
+    durationSeconds: Number.isFinite(durationSec) && durationSec > 0 ? Math.round(durationSec) : NaN,
     duration: Number.isFinite(durationSec) && durationSec > 0 ? formatDuration(durationSec) : "Video",
     artworkUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
     color: "linear-gradient(140deg,#2c1e1e,#1f2321 55%,#121312)",
@@ -505,7 +478,7 @@ export async function searchYoutubeViaPublicMirrors(query, limit = 8, signal) {
       );
       const items = (Array.isArray(payload?.items) ? payload.items : [])
         .map(normalizePipedVideoItem)
-        .filter(Boolean)
+        .filter((item) => item && isMusicYoutubeCandidate(item, { requireAuthority: false }))
         .slice(0, limit);
       if (items.length) return items;
     } catch (error) {

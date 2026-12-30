@@ -1,16 +1,13 @@
 export const APP_VERSION = "v119";
 
 export const SEARCH_PLATFORMS = [
+  { id: "youtube", label: "YouTube", optionLabel: "YouTube", description: "Restriction-free verified YouTube music & video search", badge: "YouTube", category: "Video & Music" },
   { id: "spotube", label: "Spotube", optionLabel: "Spotube (All open)", description: "Hybrid open-provider stream aggregator & Spotube Bridge", badge: "Spotube", category: "Open Streamer" },
   { id: "audius", label: "Audius", optionLabel: "Audius", description: "Full-length decentralized audio tracks & DJ mixes", badge: "Audius", category: "Open Audio" },
   { id: "archive", label: "Archive", optionLabel: "Internet Archive", description: "Public domain recordings, live concerts & open audio", badge: "Archive", category: "Open Archive" },
   { id: "radio", label: "Open Radio", optionLabel: "Open Radio", description: "24/7 live internet radio stations by region & mood", badge: "Open Radio · LIVE", category: "Live Radio" },
-  { id: "podcasts", label: "Podcasts", optionLabel: "Open Podcasts", description: "Full-length podcast episodes, music shows & ambient feeds", badge: "Podcast", category: "Audio Feeds" },
   { id: "musicbrainz", label: "MusicBrainz", optionLabel: "MusicBrainz", description: "Open encyclopedia songs, releases & genre metadata", badge: "MusicBrainz", category: "Open Metadata" },
-  { id: "catalog", label: "Catalog", optionLabel: "Music Catalog", description: "Fast song & album artwork metadata + 30s previews", badge: "Catalog", category: "Catalog" },
-  { id: "jamendo", label: "Jamendo", optionLabel: "Jamendo", description: "Creative Commons indie tracks (uses optional Jamendo ID)", badge: "Jamendo", category: "CC Music" },
-  { id: "youtube", label: "YouTube", optionLabel: "YouTube", description: "Restriction-free verified YouTube music & video search", badge: "YouTube", category: "Video & Music" },
-  { id: "local", label: "Local", optionLabel: "Local library", description: "Offline downloads & your local device music folders", badge: "Local", category: "On Device" }
+  { id: "jamendo", label: "Jamendo", optionLabel: "Jamendo", description: "Creative Commons indie tracks (uses optional Jamendo ID)", badge: "Jamendo", category: "CC Music" }
 ];
 
 export const PLAYLIST_MOOD_PRESETS = {

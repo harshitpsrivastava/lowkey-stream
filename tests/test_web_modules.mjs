@@ -21,7 +21,9 @@ import {
   hasLocalPythonBackend,
   interleaveSearchBuckets,
   isHostCoolingDown,
+  isMusicYoutubeCandidate,
   isSingleMusicTrack,
+  nextRepeatMode,
   isTrackPreviewOnly,
   markHostCooldown,
   parseGitHubLatestApkRelease,
@@ -30,13 +32,24 @@ import {
   resetHostCooldowns,
   resolveGreetingSlotForHour,
   safeExternalUrl,
-  safeStorageSet
+  safeStorageSet,
+  cleanDisplaySongName,
+  cleanMovieOrAlbumName,
+  extractAlbumOrMovieFromTitle,
+  isSameSongVariant,
+  interleaveSearchMixTail,
+  AUDIO_SOUND_PROFILES,
+  AUDIO_ANTI_DISTORTION_CEILING,
+  getAudioSoundProfile,
+  mapAudioVolumeToGain
 } from "../src/utils.js";
 import {
   extractYoutubeVideoId,
   normalizeAudiusTrack,
   normalizeCatalogTrack,
-  normalizePipedVideoItem
+  normalizePipedVideoItem,
+  searchCatalogTracks,
+  searchPodcastTracks
 } from "../src/providers.js";
 
 test("service worker blocks common ad and tracker hosts without blocking music providers", () => {
@@ -57,12 +70,15 @@ test("service worker blocks common ad and tracker hosts without blocking music p
   assert.equal(isBlocked("https://accounts.google.com/gsi/client"), false);
 });
 
-test("SEARCH_PLATFORMS and THEME_PRESETS integrity", () => {
+test("SEARCH_PLATFORMS and THEME_PRESETS integrity", async () => {
   const ids = SEARCH_PLATFORMS.map((p) => p.id);
   assert.equal(new Set(ids).size, ids.length);
-  for (const required of ["spotube", "audius", "archive", "radio", "podcasts", "musicbrainz", "catalog", "jamendo", "youtube", "local"]) {
-    assert.ok(ids.includes(required), `missing platform ${required}`);
-  }
+  assert.deepEqual(ids, ["youtube", "spotube", "audius", "archive", "radio", "musicbrainz", "jamendo"]);
+  assert.ok(!ids.includes("catalog"), "catalog platform must be hidden");
+  assert.ok(!ids.includes("podcasts"), "open podcasts platform must be hidden");
+  assert.ok(!ids.includes("local"), "local library must be hidden from search platforms");
+  assert.deepEqual(await searchCatalogTracks("kesariya"), []);
+  assert.deepEqual(await searchPodcastTracks("kesariya"), []);
   assert.match(APP_VERSION, /^v\d+$/);
   for (const id of THEME_ORDER) {
     assert.ok(THEME_PRESETS[id], `missing theme preset ${id}`);
@@ -266,4 +282,154 @@ test("GitHub update helpers parse versions, compare semver/v-tags, and pick APK 
   assert.equal(rel.tagName, "v1.3.0");
   assert.equal(rel.apkName, "app-debug.apk");
   assert.match(rel.apkUrl, /app-debug\.apk$/);
+});
+
+test("isMusicYoutubeCandidate keeps songs, albums, and playlists while excluding DIY, news, visuals, and shorts", () => {
+  assert.equal(isMusicYoutubeCandidate({
+    title: "Kesariya - Official Audio",
+    channel: "Sony Music India",
+    duration: "4:28",
+    sourceUrl: "https://www.youtube.com/watch?v=BddP6PYo2gs"
+  }), true);
+  assert.equal(isMusicYoutubeCandidate({
+    title: "AR Rahman Hits - Full Album Audio Jukebox",
+    channel: "Tips Official",
+    duration: "1:27:47",
+    sourceUrl: "https://www.youtube.com/watch?v=arr12345678"
+  }), true);
+  assert.equal(isMusicYoutubeCandidate({
+    title: "5-Minute DIY Paper Craft Ideas",
+    channel: "Craft Lab",
+    duration: "10:15"
+  }), false);
+  assert.equal(isMusicYoutubeCandidate({
+    title: "Evening Breaking News Bulletin",
+    channel: "Daily News",
+    duration: "14:20"
+  }), false);
+  assert.equal(isMusicYoutubeCandidate({
+    title: "Norway 4K Scenic Relaxation Film with Peaceful Music",
+    channel: "Relaxation Film",
+    duration: "3:00:00"
+  }), false);
+  assert.equal(isMusicYoutubeCandidate({
+    title: "Amazing Dance Clip #shorts",
+    channel: "Reels",
+    duration: "0:28",
+    isShort: true
+  }), false);
+  assert.equal(isMusicYoutubeCandidate({
+    title: "Short Song Teaser Clip",
+    channel: "Label",
+    duration: "0:32"
+  }), false);
+});
+
+test("nextRepeatMode cycles cleanly from off -> all (playlist) -> one (single song) -> off", () => {
+  assert.equal(nextRepeatMode("off"), "all");
+  assert.equal(nextRepeatMode("all"), "one");
+  assert.equal(nextRepeatMode("one"), "off");
+  assert.equal(nextRepeatMode("unknown"), "all");
+});
+
+test("search mix helpers filter same-song variants and weave album, related, and open-audio tracks", () => {
+  const clicked = {
+    videoId: "W1S9AbHpWFY",
+    kind: "youtube",
+    title: "Kesariya (Lyrics) Full Song - Brahmastra | Arijit Singh | Kesariya Tera Ishq Hai Piya",
+    artist: "7clouds"
+  };
+  assert.equal(cleanDisplaySongName(clicked.title), "Kesariya");
+  assert.equal(extractAlbumOrMovieFromTitle(clicked.title, "Kesariya", "Arijit Singh"), "Brahmastra");
+  assert.equal(cleanMovieOrAlbumName("Brahmāstra (Original Motion Picture Soundtrack)", "Kesariya"), "Brahmāstra");
+  assert.equal(cleanMovieOrAlbumName("Kesariya - Single", "Kesariya"), "");
+
+  assert.equal(isSameSongVariant(clicked.title, "Kesariya (Dance Mix) - Brahmāstra", "Arijit Singh", "kesariya"), true);
+  assert.equal(isSameSongVariant(clicked.title, "Kesariya 8K/4K Music Video | Arijit Singh", "Arijit Singh", "kesariya"), true);
+  assert.equal(isSameSongVariant(clicked.title, "Arijit Singh - Kesariya (Acoustic)", "7clouds", "kesariya"), true);
+  assert.equal(isSameSongVariant(clicked.title, "Deva Deva - Brahmāstra | Arijit Singh", "Arijit Singh", "kesariya"), false);
+
+  const tail = interleaveSearchMixTail({
+    clickedTrack: clicked,
+    seedTitle: clicked.title,
+    seedArtist: "Arijit Singh",
+    searchQuery: "kesariya",
+    sameAlbumTracks: [
+      { videoId: "dup1", kind: "youtube", title: "Kesariya - Film Version | Brahmāstra", artist: "Sony Music India" },
+      { videoId: "m1", kind: "youtube", title: "Deva Deva - Brahmāstra", artist: "Arijit Singh" },
+      { videoId: "m2", kind: "youtube", title: "Rasiya - Brahmāstra", artist: "Shreya Ghoshal" }
+    ],
+    relatedTracks: [
+      { videoId: "dup2", kind: "youtube", title: "Kesariya (Karaoke Version)", artist: "Karaoke" },
+      { videoId: "r1", kind: "youtube", title: "Dil Diyan Gallan", artist: "Atif Aslam" }
+    ],
+    genreTracks: [
+      { videoId: "g1", kind: "youtube", title: "Raataan Lambiyan", artist: "Jubin Nautiyal" }
+    ],
+    openAudioTracks: [
+      { id: "aud-dup", title: "Kesariya (Lofi)", artist: "Indie" },
+      { id: "aud-2", title: "Sukoon Mix", artist: "Anuv Jain" }
+    ],
+    maxSize: 10
+  });
+
+  assert.ok(tail.length >= 5);
+  assert.ok(tail.every((item) => !/kesariya/i.test(item.title)));
+  assert.ok(tail.some((item) => item.videoId === "m1"));
+  assert.ok(tail.some((item) => item.videoId === "r1"));
+  assert.ok(tail.some((item) => item.id === "aud-2"));
+});
+
+test("normalizeCatalogTrack sanitizes unsafe URLs and normalizePipedVideoItem keeps durationSeconds", () => {
+  assert.equal(normalizeCatalogTrack({ previewUrl: "javascript:alert(1)", trackName: "Bad" }), null);
+  assert.equal(normalizeCatalogTrack({ previewUrl: "https://user:pass@audio.example/p.m4a", trackName: "Bad" }), null);
+  const safe = normalizeCatalogTrack({
+    trackId: 123,
+    trackName: "Good Song",
+    artistName: "Artist",
+    previewUrl: "https://audio-ssl.itunes.apple.com/preview.m4a",
+    trackViewUrl: "http://insecure.example/view",
+    artworkUrl100: "https://is1-ssl.mzstatic.com/image/thumb/100x100bb.jpg",
+    trackTimeMillis: 185000
+  });
+  assert.ok(safe);
+  assert.equal(safe.sourceUrl, null);
+  assert.equal(safe.artworkUrl, "https://is1-ssl.mzstatic.com/image/thumb/300x300bb.jpg");
+
+  const yt = normalizePipedVideoItem({
+    url: "/watch?v=BddP6PYo2gs",
+    title: "Kesariya",
+    uploaderName: "Sony Music India",
+    duration: 268
+  });
+  assert.ok(yt);
+  assert.equal(yt.durationSeconds, 268);
+  assert.equal(yt.duration, "4:28");
+
+  const live = normalizePipedVideoItem({
+    url: "/watch?v=BddP6PYo2gs",
+    title: "Live Radio",
+    duration: 0
+  });
+  assert.ok(live);
+  assert.ok(Number.isNaN(live.durationSeconds));
+});
+
+test("audio sound profiles keep <= 0 dB net headroom and perceptual volume curve caps distortion", () => {
+  assert.equal(AUDIO_SOUND_PROFILES.length, 4);
+  for (const profile of AUDIO_SOUND_PROFILES) {
+    const maxBand = Math.max(...profile.bandGainsDb);
+    assert.ok(profile.preAmpDb + maxBand <= 0.01, `${profile.id} exceeds 0 dB net gain`);
+  }
+  assert.equal(getAudioSoundProfile("missing").id, "balanced");
+  assert.equal(getAudioSoundProfile("warm_bass").id, "warm_bass");
+
+  assert.equal(mapAudioVolumeToGain(0, true), 0);
+  const g50 = mapAudioVolumeToGain(50, true);
+  const g85 = mapAudioVolumeToGain(85, true);
+  const g100 = mapAudioVolumeToGain(100, true);
+  assert.ok(g50 < g85 && g85 < g100);
+  assert.ok(Math.abs(g100 - AUDIO_ANTI_DISTORTION_CEILING) < 0.001);
+  assert.ok(mapAudioVolumeToGain(50, false) < 0.5);
+  assert.ok(Math.abs(mapAudioVolumeToGain(100, false) - 1.0) < 0.001);
 });

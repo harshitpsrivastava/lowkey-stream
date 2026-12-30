@@ -40,20 +40,32 @@ class LowkeyShieldEngineTest {
         assertTrue(bridgeJs.contains("isBufferingOrPlaying"))
         assertTrue(bridgeJs.contains("__lowkeyWasAudioOnly"))
         assertTrue(bridgeJs.contains("__lowkeySetPrewarming"))
+        assertTrue(bridgeJs.contains("__lowkeyPreCueShadow"))
+        assertTrue(bridgeJs.contains("__lowkeyPreCueing"))
         assertTrue(bridgeJs.contains("__lowkeySetDuckFactor"))
         assertTrue(bridgeJs.contains("__lowkeySetSkipSegments"))
         assertTrue(bridgeJs.contains("__lowkeyRamping"))
         assertTrue(bridgeJs.contains("__lowkeyFadeInDone"))
+        assertTrue(bridgeJs.contains("__lowkeyUpgradeHd"))
+        assertTrue(bridgeJs.contains("setPlaybackQualityRange"))
 
         val av1OnlyJs = LowkeyShieldEngine.buildCodecPreferenceScript(
             preferH264 = false,
             disableAv1Only = true
         )
         assertTrue(av1OnlyJs.contains("av01"))
+        assertTrue(av1OnlyJs.contains("__lowkeyDisableAv1Only"))
         assertFalse(av1OnlyJs.contains("vp09"))
+
+        val reenableCodecsJs = LowkeyShieldEngine.buildCodecPreferenceScript(
+            preferH264 = false,
+            disableAv1Only = false
+        )
+        assertTrue(reenableCodecsJs.contains("__lowkeyDisableAv1Only = false"))
 
         val maskJs = LowkeyShieldEngine.buildEmbedChromeMaskScript()
         assertTrue(maskJs.contains("lowkey-chrome-hide"))
+        assertTrue(maskJs.contains("object-fit: cover"))
         assertTrue(maskJs.contains(".html5-video-player > :not(.html5-video-container)"))
         assertTrue(maskJs.contains("#player-controls"))
         assertTrue(maskJs.contains("#player-control-overlay"))
@@ -92,5 +104,19 @@ class LowkeyShieldEngineTest {
                 cfg
             ).blocked
         )
+    }
+
+    @Test
+    fun safeEmbedAndBrowserUrlsRejectSubstringBypassAndCredentials() {
+        assertTrue(LowkeyShieldEngine.isSafeEmbedUrl("https://www.youtube-nocookie.com/embed/BddP6PYo2gs?autoplay=1"))
+        assertTrue(LowkeyShieldEngine.isSafeEmbedUrl("https://www.youtube.com/embed/BddP6PYo2gs"))
+        assertFalse(LowkeyShieldEngine.isSafeEmbedUrl("https://evil.example/?next=https://youtube.com/embed/BddP6PYo2gs"))
+        assertFalse(LowkeyShieldEngine.isSafeEmbedUrl("http://www.youtube.com/embed/BddP6PYo2gs"))
+        assertFalse(LowkeyShieldEngine.isSafeEmbedUrl("https://user:pass@www.youtube.com/embed/BddP6PYo2gs"))
+        assertFalse(LowkeyShieldEngine.isSafeEmbedUrl("https://www.youtube.com/watch?v=BddP6PYo2gs"))
+
+        assertTrue(LowkeyShieldEngine.isSafeBrowserUrl("https://m.youtube.com/watch?v=BddP6PYo2gs"))
+        assertFalse(LowkeyShieldEngine.isSafeBrowserUrl("https://user:pass@m.youtube.com/watch?v=BddP6PYo2gs"))
+        assertFalse(LowkeyShieldEngine.isSafeBrowserUrl("https://evil.example/watch?v=youtube.com"))
     }
 }

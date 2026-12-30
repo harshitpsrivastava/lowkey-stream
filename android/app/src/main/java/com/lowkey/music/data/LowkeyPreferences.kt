@@ -3,7 +3,9 @@ package com.lowkey.music.data
 import android.content.Context
 import com.lowkey.music.adblock.ShieldConfig
 import com.lowkey.music.model.EraStyle
+import com.lowkey.music.model.LocalMusicFolder
 import com.lowkey.music.model.PlaybackSnapshot
+import com.lowkey.music.model.PlaylistCustomization
 import com.lowkey.music.model.RegionCatalog
 import com.lowkey.music.model.SavedPlaylist
 import com.lowkey.music.model.SearchPlatformId
@@ -16,6 +18,27 @@ import org.json.JSONObject
 
 class LowkeyPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("lowkey_native_prefs", Context.MODE_PRIVATE)
+    // Heavy JSON snapshots live in a separate XML file read off the UI thread so startup flags load instantly.
+    private val snapshotPrefs = context.getSharedPreferences("lowkey_state_snapshots", Context.MODE_PRIVATE)
+
+    private fun readSnapshotString(key: String): String? {
+        snapshotPrefs.getString(key, null)?.let { return it }
+        val legacy = prefs.getString(key, null) ?: return null
+        snapshotPrefs.edit().putString(key, legacy).apply()
+        prefs.edit().remove(key).apply()
+        return legacy
+    }
+
+    private fun writeSnapshotString(key: String, value: String?) {
+        if (value == null) {
+            snapshotPrefs.edit().remove(key).apply()
+        } else {
+            snapshotPrefs.edit().putString(key, value).apply()
+        }
+        if (prefs.contains(key)) {
+            prefs.edit().remove(key).apply()
+        }
+    }
 
     var usePcServer: Boolean
         get() = prefs.getBoolean("use_pc_server", false)
@@ -46,6 +69,24 @@ class LowkeyPreferences(context: Context) {
         get() = prefs.getBoolean("tutorial_completed", false)
         set(value) {
             prefs.edit().putBoolean("tutorial_completed", value).apply()
+        }
+
+    var preferOpenAudioGapless: Boolean
+        get() = prefs.getBoolean("prefer_open_audio_gapless", false)
+        set(value) {
+            prefs.edit().putBoolean("prefer_open_audio_gapless", value).apply()
+        }
+
+    var autoUpdateRemindersEnabled: Boolean
+        get() = prefs.getBoolean("auto_update_reminders_enabled", true)
+        set(value) {
+            prefs.edit().putBoolean("auto_update_reminders_enabled", value).apply()
+        }
+
+    var dismissedUpdateVersionKey: String
+        get() = prefs.getString("dismissed_update_version_key", "") ?: ""
+        set(value) {
+            prefs.edit().putString("dismissed_update_version_key", value.trim()).apply()
         }
 
     var locationId: String
@@ -83,6 +124,24 @@ class LowkeyPreferences(context: Context) {
             prefs.edit().putFloat("player_volume", value.coerceIn(0f, 1f)).apply()
         }
 
+    var audioSoundProfileId: String
+        get() = prefs.getString("audio_sound_profile", "balanced") ?: "balanced"
+        set(value) {
+            prefs.edit().putString("audio_sound_profile", value.trim().lowercase()).apply()
+        }
+
+    var audioAntiDistortion: Boolean
+        get() = prefs.getBoolean("audio_anti_distortion", true)
+        set(value) {
+            prefs.edit().putBoolean("audio_anti_distortion", value).apply()
+        }
+
+    var audioDataSaver: Boolean
+        get() = prefs.getBoolean("audio_data_saver", false)
+        set(value) {
+            prefs.edit().putBoolean("audio_data_saver", value).apply()
+        }
+
     fun savePlaybackSnapshot(snapshot: PlaybackSnapshot) {
         val queueArr = JSONArray().apply {
             snapshot.queue.take(50).forEach { put(it.toJson()) }
@@ -94,11 +153,11 @@ class LowkeyPreferences(context: Context) {
             put("positionMs", snapshot.positionMs.coerceAtLeast(0L))
             put("queue", queueArr)
         }
-        prefs.edit().putString("playback_snapshot", payload.toString()).apply()
+        writeSnapshotString("playback_snapshot", payload.toString())
     }
 
     fun loadPlaybackSnapshot(): PlaybackSnapshot? {
-        val raw = prefs.getString("playback_snapshot", null) ?: return null
+        val raw = readSnapshotString("playback_snapshot") ?: return null
         return runCatching {
             val obj = JSONObject(raw)
             val arr = obj.optJSONArray("queue") ?: JSONArray()
@@ -120,14 +179,17 @@ class LowkeyPreferences(context: Context) {
 
     fun saveUnifiedPlaybackSnapshot(snapshot: UnifiedPlaybackSnapshot?) {
         if (snapshot == null || snapshot.entries.isEmpty()) {
-            prefs.edit().remove("unified_playback_snapshot").remove("playback_snapshot").apply()
+            snapshotPrefs.edit().remove("unified_playback_snapshot").remove("playback_snapshot").apply()
+            if (prefs.contains("unified_playback_snapshot") || prefs.contains("playback_snapshot")) {
+                prefs.edit().remove("unified_playback_snapshot").remove("playback_snapshot").apply()
+            }
             return
         }
-        prefs.edit().putString("unified_playback_snapshot", snapshot.toJson().toString()).apply()
+        writeSnapshotString("unified_playback_snapshot", snapshot.toJson().toString())
     }
 
     fun loadUnifiedPlaybackSnapshot(): UnifiedPlaybackSnapshot? {
-        val raw = prefs.getString("unified_playback_snapshot", null)
+        val raw = readSnapshotString("unified_playback_snapshot")
         if (!raw.isNullOrBlank()) {
             val parsed = runCatching { UnifiedPlaybackSnapshot.fromJson(JSONObject(raw)) }.getOrNull()
             if (parsed != null) return parsed
@@ -144,21 +206,21 @@ class LowkeyPreferences(context: Context) {
 
     fun updateUnifiedSnapshotPosition(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)
-        val raw = prefs.getString("unified_playback_snapshot", null) ?: return
+        val raw = readSnapshotString("unified_playback_snapshot") ?: return
         runCatching {
             val obj = JSONObject(raw)
             obj.put("positionMs", clamped)
-            prefs.edit().putString("unified_playback_snapshot", obj.toString()).apply()
+            writeSnapshotString("unified_playback_snapshot", obj.toString())
         }
     }
 
     fun saveOfflineTracks(tracks: List<TrackItem>) {
         val arr = JSONArray().apply { tracks.forEach { put(it.toJson()) } }
-        prefs.edit().putString("offline_tracks", arr.toString()).apply()
+        writeSnapshotString("offline_tracks", arr.toString())
     }
 
     fun loadOfflineTracks(): List<TrackItem> {
-        val raw = prefs.getString("offline_tracks", null) ?: return emptyList()
+        val raw = readSnapshotString("offline_tracks") ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -193,13 +255,13 @@ class LowkeyPreferences(context: Context) {
         }
 
     var showPreviewResults: Boolean
-        get() = prefs.getBoolean("show_preview_results", true)
+        get() = false
         set(value) {
-            prefs.edit().putBoolean("show_preview_results", value).apply()
+            prefs.edit().putBoolean("show_preview_results", false).apply()
         }
 
     var youtubeVideoEnabled: Boolean
-        get() = prefs.getBoolean("youtube_video_enabled", true)
+        get() = prefs.getBoolean("youtube_video_enabled", false)
         set(value) {
             prefs.edit().putBoolean("youtube_video_enabled", value).apply()
         }
@@ -256,7 +318,7 @@ class LowkeyPreferences(context: Context) {
     )
 
     fun loadSavedPlaylists(): List<SavedPlaylist> {
-        val raw = prefs.getString("saved_playlists", null) ?: return emptyList()
+        val raw = readSnapshotString("saved_playlists") ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -274,11 +336,11 @@ class LowkeyPreferences(context: Context) {
         val arr = JSONArray().apply {
             playlists.forEach { put(it.toJson()) }
         }
-        prefs.edit().putString("saved_playlists", arr.toString()).apply()
+        writeSnapshotString("saved_playlists", arr.toString())
     }
 
     fun loadLocalTracks(): List<TrackItem> {
-        val raw = prefs.getString("local_tracks", null) ?: return emptyList()
+        val raw = readSnapshotString("local_tracks") ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
             buildList {
@@ -291,7 +353,26 @@ class LowkeyPreferences(context: Context) {
 
     fun saveLocalTracks(tracks: List<TrackItem>) {
         val arr = JSONArray().apply { tracks.forEach { put(it.toJson()) } }
-        prefs.edit().putString("local_tracks", arr.toString()).apply()
+        writeSnapshotString("local_tracks", arr.toString())
+    }
+
+    fun loadLocalFolders(): List<LocalMusicFolder> {
+        val raw = readSnapshotString("local_folders") ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { obj ->
+                        LocalMusicFolder.fromJson(obj)?.let { add(it) }
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveLocalFolders(folders: List<LocalMusicFolder>) {
+        val arr = JSONArray().apply { folders.forEach { put(it.toJson()) } }
+        writeSnapshotString("local_folders", arr.toString())
     }
 
     var recentSearches: List<String>
@@ -321,7 +402,7 @@ class LowkeyPreferences(context: Context) {
         }
 
     fun loadPlaylistCollages(): Map<String, List<String>> {
-        val raw = prefs.getString("playlist_collages", null) ?: return emptyMap()
+        val raw = readSnapshotString("playlist_collages") ?: return emptyMap()
         return runCatching {
             val obj = JSONObject(raw)
             buildMap {
@@ -354,6 +435,38 @@ class LowkeyPreferences(context: Context) {
                 obj.put(key, JSONArray(clean))
             }
         }
-        prefs.edit().putString("playlist_collages", obj.toString()).apply()
+        writeSnapshotString("playlist_collages", obj.toString())
+    }
+
+    fun loadTasteSnapshot(): TasteSnapshot {
+        val raw = readSnapshotString("taste_engine_snapshot") ?: return TasteSnapshot()
+        return runCatching { TasteSnapshot.fromJson(JSONObject(raw)) }.getOrDefault(TasteSnapshot())
+    }
+
+    fun saveTasteSnapshot(snapshot: TasteSnapshot) {
+        writeSnapshotString("taste_engine_snapshot", snapshot.toJson().toString())
+    }
+
+    fun loadPlaylistCustomizations(): Map<String, PlaylistCustomization> {
+        val raw = readSnapshotString("playlist_customizations") ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val item = obj.optJSONObject(key)?.let { PlaylistCustomization.fromJson(it) }
+                    if (item != null) put(key, item)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun savePlaylistCustomizations(map: Map<String, PlaylistCustomization>) {
+        val obj = JSONObject()
+        map.entries.toList().takeLast(60).forEach { (key, value) ->
+            if (key.isNotBlank()) obj.put(key, value.toJson())
+        }
+        writeSnapshotString("playlist_customizations", obj.toString())
     }
 }

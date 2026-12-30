@@ -9,11 +9,13 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 
 data class GitHubReleaseAsset(
@@ -157,6 +159,35 @@ object GitHubUpdateChecker {
         return match.groupValues[1].split('.').mapNotNull { it.toIntOrNull() }.takeIf { it.isNotEmpty() }
     }
 
+    fun updateIdentityKey(info: GitHubUpdateInfo): String {
+        if (!info.updateAvailable) return ""
+        return when (info.updateSource) {
+            "release" -> {
+                val tag = info.latestReleaseTag?.trim().orEmpty()
+                if (tag.isNotBlank()) "release:$tag" else ""
+            }
+            "main" -> {
+                val ver = info.mainVersionName?.trim().orEmpty()
+                val code = info.mainVersionCode?.toString().orEmpty()
+                val sha = info.mainCommitSha?.trim().orEmpty()
+                // Ignore unrelated commit SHAs once versionCode/versionName identifies the build.
+                val identity = listOf(code, ver).filter { it.isNotBlank() }.joinToString(":").ifBlank { sha }
+                if (identity.isNotBlank()) "main:$identity" else ""
+            }
+            else -> ""
+        }
+    }
+
+    fun shouldPromptAutomaticReminder(
+        info: GitHubUpdateInfo?,
+        dismissedVersionKey: String,
+        autoRemindersEnabled: Boolean
+    ): Boolean {
+        if (!autoRemindersEnabled || info == null || !info.updateAvailable) return false
+        val key = updateIdentityKey(info)
+        return key.isNotBlank() && key != dismissedVersionKey.trim()
+    }
+
     fun compareSemver(remote: String?, current: String?): Int {
         val r = extractSemverParts(remote) ?: return 0
         val c = extractSemverParts(current) ?: return 0
@@ -272,17 +303,18 @@ object GitHubUpdateChecker {
         asset: GitHubReleaseAsset,
         onProgress: (Float?) -> Unit
     ): File = withContext(Dispatchers.IO) {
-        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-        updatesDir.listFiles()?.forEach { existing ->
-            if (existing.isFile && (existing.name.endsWith(".apk") || existing.name.endsWith(".part"))) {
-                existing.delete()
-            }
+        val parsed = runCatching { URI(asset.downloadUrl.trim()) }.getOrNull()
+        if (parsed?.scheme?.lowercase() != "https" || !parsed.userInfo.isNullOrBlank() || parsed.host.isNullOrBlank()) {
+            throw IllegalArgumentException("Update asset URL must be a valid HTTPS download link.")
         }
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
         val safeName = asset.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "lowkey-update.apk" }
         val outFile = File(updatesDir, safeName)
         val tmpFile = File(updatesDir, "$safeName.part")
+        if (tmpFile.exists()) tmpFile.delete()
 
-        val conn = (URL(asset.downloadUrl).openConnection() as HttpURLConnection).apply {
+        val conn = (parsed.toURL().openConnection() as? HttpURLConnection
+            ?: throw IllegalStateException("Unsupported update download connection")).apply {
             connectTimeout = 15_000
             readTimeout = 45_000
             instanceFollowRedirects = true
@@ -299,14 +331,23 @@ object GitHubUpdateChecker {
                 tmpFile.outputStream().use { output ->
                     val buffer = ByteArray(32 * 1024)
                     while (true) {
+                        coroutineContext.ensureActive()
                         val read = input.read(buffer)
-                        if (read <= 0) break
+                        if (read < 0) break
+                        if (read == 0) continue
                         output.write(buffer, 0, read)
                         downloaded += read
                         if (totalBytes > 0L) {
                             onProgress((downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
                         }
                     }
+                }
+            }
+            updatesDir.listFiles()?.forEach { existing ->
+                if (existing.isFile && existing != outFile && existing != tmpFile &&
+                    (existing.name.endsWith(".apk") || existing.name.endsWith(".part"))
+                ) {
+                    existing.delete()
                 }
             }
             if (outFile.exists()) outFile.delete()

@@ -10,8 +10,22 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.zIndex
+import com.lowkey.music.model.QueueOperations
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +70,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
@@ -103,6 +118,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -116,6 +132,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import coil.compose.AsyncImage
 import com.lowkey.music.model.AppTutorialCatalog
+import com.lowkey.music.model.LowkeyRepeatMode
 import com.lowkey.music.model.PlaylistMix
 import com.lowkey.music.model.TrackItem
 import com.lowkey.music.model.TutorialDestination
@@ -185,6 +202,7 @@ fun LowkeyTopBar(
     activeTab: MainTab,
     isLightTheme: Boolean,
     activeThemeLabel: String = "Forest Lime",
+    hasUpdateAvailable: Boolean = false,
     onBrandClick: () -> Unit,
     onSearchClick: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -284,10 +302,20 @@ fun LowkeyTopBar(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Filled.Settings,
-                                contentDescription = "Settings",
+                                contentDescription = if (hasUpdateAvailable) "Settings, update available" else "Settings",
                                 tint = if (activeTab == MainTab.SETTINGS) LowkeyLime else LowkeyText,
                                 modifier = Modifier.size(16.dp)
                             )
+                            if (hasUpdateAvailable) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = LowkeyLime,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(5.dp)
+                                        .size(7.dp)
+                                ) {}
+                            }
                         }
                     }
                 }
@@ -1490,6 +1518,8 @@ fun WebExpandedPlayerOverlay(
     val showLiveVideo = isYouTube && state.youtubeVideoEnabled
     val currentAudio = state.currentTrack
     var showQueueView by remember { mutableStateOf(false) }
+    var showRenameQueueDialog by remember { mutableStateOf(false) }
+    var showAddToQueueDialog by remember { mutableStateOf(false) }
 
     val overlayInk = if (showLiveVideo) Color(0xFFF4F5EF) else LowkeyText
     val overlayMuted = if (showLiveVideo) Color(0xFFC5CEC8) else LowkeyMuted
@@ -1557,9 +1587,9 @@ fun WebExpandedPlayerOverlay(
                             if (showQueueView) {
                                 Brush.verticalGradient(
                                     listOf(
-                                        Color(0xE60B0F0D),
-                                        Color(0xEB0B0F0D),
-                                        Color(0xF50B0F0D)
+                                        Color(0xF50B0F0D),
+                                        Color(0xF70B0F0D),
+                                        Color(0xFA0B0F0D)
                                     )
                                 )
                             } else {
@@ -1708,76 +1738,218 @@ fun WebExpandedPlayerOverlay(
             }
 
             if (showQueueView) {
+                val queueListState = rememberLazyListState()
+                val stableKeys = remember(state.queue) {
+                    QueueOperations.stableQueueKeys(state.queue.map { it.keyId })
+                }
+                val latestKeys by rememberUpdatedState(stableKeys)
+                var draggingKey by remember { mutableStateOf<String?>(null) }
+                var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "UP NEXT · PLAY QUEUE",
+                            text = "UP NEXT · PLAY QUEUE ($queueCount)",
                             color = overlayMuted,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.2.sp
                         )
-                        Text(
-                            text = state.activePlaylistName.ifBlank { "Now Playing" },
-                            color = overlayInk,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = state.activePlaylistName.ifBlank { "Now Playing" },
+                                color = overlayInk,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            IconButton(
+                                onClick = { showRenameQueueDialog = true },
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = "Rename queue",
+                                    tint = overlayMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
                     }
-                    TextButton(onClick = { viewModel.clearQueue() }) {
-                        Text("Clear", color = LowkeyLime)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = pillBg,
+                            border = BorderStroke(1.dp, pillBorder),
+                            modifier = Modifier.clickable { showAddToQueueDialog = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "Add track to queue",
+                                    tint = LowkeyLime,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Add",
+                                    color = overlayInk,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { viewModel.clearQueue() },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text("Clear", color = LowkeyLime, fontSize = 12.sp)
+                        }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    WebModePill(
-                        label = if (state.shuffleEnabled) "Shuffle · On" else "Shuffle · Off",
-                        active = state.shuffleEnabled,
-                        icon = Icons.Filled.Shuffle,
-                        onClick = { viewModel.toggleShuffle() }
-                    )
-                    WebModePill(
-                        label = if (state.repeatEnabled) "Repeat · On" else "Repeat · Off",
-                        active = state.repeatEnabled,
-                        icon = Icons.Filled.Repeat,
-                        onClick = { viewModel.toggleRepeat() }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WebModePill(
+                            label = if (state.shuffleEnabled) "Shuffle · On" else "Shuffle · Off",
+                            active = state.shuffleEnabled,
+                            icon = Icons.Filled.Shuffle,
+                            onClick = { viewModel.toggleShuffle() }
+                        )
+                        WebModePill(
+                            label = when (state.repeatMode) {
+                                LowkeyRepeatMode.OFF -> "Repeat · Off"
+                                LowkeyRepeatMode.ALL -> "Repeat · Playlist"
+                                LowkeyRepeatMode.ONE -> "Repeat · 1"
+                            },
+                            active = state.repeatMode != LowkeyRepeatMode.OFF,
+                            icon = if (state.repeatMode == LowkeyRepeatMode.ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                            onClick = { viewModel.toggleRepeat() }
+                        )
+                    }
+                    Text(
+                        text = "Drag ≡ to reorder",
+                        color = overlayMuted,
+                        fontSize = 10.sp
                     )
                 }
                 LazyColumn(
+                    state = queueListState,
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 12.dp)
                 ) {
-                    itemsIndexed(state.queue, key = { idx, entry -> "uq:$idx:${entry.keyId}" }) { idx, entry ->
+                    itemsIndexed(state.queue, key = { idx, _ -> stableKeys[idx] }) { idx, entry ->
+                        val rowKey = stableKeys[idx]
                         val isActive = idx == state.currentQueueIndex
-                        when (entry) {
-                            is UnifiedSearchEntry.Audio -> {
-                                val item = entry.track
-                                val saved = state.offlineTracks.any { it.id == item.id }
-                                WebTrackRowItem(
-                                    track = item,
-                                    isActive = isActive,
-                                    isOfflineSaved = saved,
-                                    isDownloading = state.isDownloadingId(item.id),
-                                    onPlay = { viewModel.playUnifiedAt(idx) },
-                                    onQueue = {},
-                                    onDownload = { viewModel.downloadOffline(item) }
-                                )
-                            }
-                            is UnifiedSearchEntry.Video -> {
-                                YouTubeQueueRowItem(
-                                    video = entry.video,
-                                    isActive = isActive,
-                                    onClick = {
-                                        viewModel.playUnifiedAt(idx)
-                                        showQueueView = false
+                        val isDragging = draggingKey == rowKey
+                        var handleCoords by remember(rowKey) { mutableStateOf<LayoutCoordinates?>(null) }
+
+                        EditableQueueEntryRow(
+                            entry = entry,
+                            positionNumber = idx + 1,
+                            isActive = isActive,
+                            isDragging = isDragging,
+                            dragModifier = Modifier
+                                .onGloballyPositioned { handleCoords = it }
+                                .pointerInput(rowKey, queueListState) {
+                                    fun screenY(localPos: Offset): Float =
+                                        handleCoords?.takeIf { it.isAttached }?.localToRoot(localPos)?.y ?: localPos.y
+
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(
+                                            requireUnconsumed = false,
+                                            pass = PointerEventPass.Initial
+                                        )
+                                        var started = false
+                                        val startScreenY = screenY(down.position)
+                                        var prevScreenY = startScreenY
+                                        try {
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                if (!change.pressed) break
+                                                val curScreenY = screenY(change.position)
+                                                val dy = curScreenY - prevScreenY
+                                                prevScreenY = curScreenY
+                                                if (!started && abs(curScreenY - startScreenY) > viewConfiguration.touchSlop * 0.4f) {
+                                                    started = true
+                                                    draggingKey = rowKey
+                                                    dragOffsetY = 0f
+                                                }
+                                                if (started) {
+                                                    change.consume()
+                                                    dragOffsetY += dy
+                                                    val curIdx = latestKeys.indexOf(rowKey)
+                                                    if (curIdx >= 0) {
+                                                        val visibleItems = queueListState.layoutInfo.visibleItemsInfo
+                                                        val curInfo = visibleItems.firstOrNull { it.key == rowKey }
+                                                        if (curInfo != null) {
+                                                            val curCenter = curInfo.offset + dragOffsetY + curInfo.size / 2f
+                                                            val targetInfo = visibleItems.firstOrNull { info ->
+                                                                info.key != rowKey && (
+                                                                    (dragOffsetY > 0f && info.index > curIdx && curCenter > info.offset + info.size / 2f) ||
+                                                                        (dragOffsetY < 0f && info.index < curIdx && curCenter < info.offset + info.size / 2f)
+                                                                    )
+                                                            }
+                                                            if (targetInfo != null) {
+                                                                val firstIdx = queueListState.firstVisibleItemIndex
+                                                                val firstOffset = queueListState.firstVisibleItemScrollOffset
+                                                                val pinAnchor = curIdx == firstIdx || targetInfo.index == firstIdx
+                                                                val stepDelta = (targetInfo.offset - curInfo.offset).toFloat()
+                                                                viewModel.moveQueueItem(curIdx, targetInfo.index)
+                                                                dragOffsetY -= stepDelta
+                                                                if (pinAnchor) {
+                                                                    coroutineScope.launch {
+                                                                        queueListState.scrollToItem(firstIdx, firstOffset)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } finally {
+                                            if (draggingKey == rowKey) {
+                                                draggingKey = null
+                                                dragOffsetY = 0f
+                                            }
+                                        }
                                     }
-                                )
-                            }
-                        }
+                                },
+                            onPlay = {
+                                viewModel.playUnifiedAt(idx)
+                                if (entry is UnifiedSearchEntry.Video) {
+                                    showQueueView = false
+                                }
+                            },
+                            onRemove = { viewModel.removeQueueItem(idx) },
+                            modifier = Modifier
+                                .zIndex(if (isDragging) 2f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (isDragging) dragOffsetY else 0f
+                                    scaleX = if (isDragging) 1.02f else 1f
+                                    scaleY = if (isDragging) 1.02f else 1f
+                                }
+                        )
                     }
                 }
             } else if (state.hasActivePlayer) {
@@ -1920,9 +2092,17 @@ fun WebExpandedPlayerOverlay(
                     }
                     IconButton(onClick = { viewModel.toggleRepeat() }) {
                         Icon(
-                            imageVector = Icons.Filled.Repeat,
-                            contentDescription = if (state.repeatEnabled) "Repeat On" else "Repeat Off",
-                            tint = if (state.repeatEnabled) LowkeyLime else overlayMuted
+                            imageVector = if (state.repeatMode == LowkeyRepeatMode.ONE) {
+                                Icons.Filled.RepeatOne
+                            } else {
+                                Icons.Filled.Repeat
+                            },
+                            contentDescription = when (state.repeatMode) {
+                                LowkeyRepeatMode.OFF -> "Repeat Off (stops after song)"
+                                LowkeyRepeatMode.ALL -> "Repeat Whole Playlist"
+                                LowkeyRepeatMode.ONE -> "Repeat Same Song"
+                            },
+                            tint = if (state.repeatMode != LowkeyRepeatMode.OFF) LowkeyLime else overlayMuted
                         )
                     }
                 }
@@ -1973,6 +2153,305 @@ fun WebExpandedPlayerOverlay(
                 }
             }
         }
+        }
+    }
+
+    if (showRenameQueueDialog) {
+        var nextName by remember(state.activePlaylistName, showRenameQueueDialog) {
+            mutableStateOf(state.activePlaylistName)
+        }
+        AlertDialog(
+            onDismissRequest = { showRenameQueueDialog = false },
+            containerColor = LowkeySurface,
+            titleContentColor = LowkeyText,
+            textContentColor = LowkeyMuted,
+            title = { Text("Rename Queue", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = nextName,
+                    onValueChange = { if (it.length <= 40) nextName = it },
+                    label = { Text("Queue name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                val canSave = nextName.trim().isNotEmpty()
+                TextButton(
+                    onClick = {
+                        viewModel.renameActiveQueue(nextName)
+                        showRenameQueueDialog = false
+                    },
+                    enabled = canSave
+                ) {
+                    Text(
+                        text = "Save",
+                        color = if (canSave) LowkeyLime else LowkeyMuted,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameQueueDialog = false }) {
+                    Text("Cancel", color = LowkeyMuted)
+                }
+            }
+        )
+    }
+
+    if (showAddToQueueDialog) {
+        var query by remember(showAddToQueueDialog) { mutableStateOf(state.searchQuery) }
+        AlertDialog(
+            onDismissRequest = { showAddToQueueDialog = false },
+            containerColor = LowkeySurface,
+            titleContentColor = LowkeyText,
+            textContentColor = LowkeyMuted,
+            title = { Text("Add Song to Queue", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { next ->
+                            query = next
+                            viewModel.searchAll(next)
+                        },
+                        placeholder = { Text("Search track or artist...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (state.searching) {
+                        LinearProgressIndicator(
+                            color = LowkeyLime,
+                            trackColor = LowkeyCard,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    val queuedKeys = remember(state.queue) { state.queue.map { it.keyId }.toSet() }
+                    val suggestions = state.unifiedSearchResults.take(8)
+                    if (suggestions.isEmpty() && !state.searching) {
+                        Text(
+                            text = if (query.trim().length < 2) "Type at least 2 characters to search." else "No matching tracks found.",
+                            color = LowkeyMuted,
+                            fontSize = 12.sp
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            itemsIndexed(suggestions, key = { idx, item -> "add:$idx:${item.keyId}" }) { _, entry ->
+                                val alreadyInQueue = entry.keyId in queuedKeys
+                                val title = when (entry) {
+                                    is UnifiedSearchEntry.Audio -> entry.track.title
+                                    is UnifiedSearchEntry.Video -> entry.video.title
+                                }
+                                val artist = when (entry) {
+                                    is UnifiedSearchEntry.Audio -> "${entry.track.artist} · ${entry.track.provider}"
+                                    is UnifiedSearchEntry.Video -> "${entry.video.channelTitle} · ${entry.video.duration}"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (alreadyInQueue) LowkeyLime.copy(alpha = 0.12f) else LowkeyCard,
+                                    border = BorderStroke(1.dp, if (alreadyInQueue) LowkeyLime.copy(alpha = 0.45f) else LowkeyLine),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !alreadyInQueue) { viewModel.addUnifiedToQueue(entry) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = title,
+                                                color = if (alreadyInQueue) LowkeyLime else LowkeyText,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = artist,
+                                                color = LowkeyMuted,
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (alreadyInQueue) Icons.Filled.Check else Icons.Filled.Add,
+                                            contentDescription = if (alreadyInQueue) "$title already in queue" else "Add $title to queue",
+                                            tint = LowkeyLime,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAddToQueueDialog = false }) {
+                    Text("Done", color = LowkeyLime, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun EditableQueueEntryRow(
+    entry: UnifiedSearchEntry,
+    positionNumber: Int,
+    isActive: Boolean,
+    isDragging: Boolean,
+    dragModifier: Modifier,
+    onPlay: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val title: String
+    val subtitle: String
+    val badgeText: String
+    val artUrl: String?
+    val isRestricted: Boolean
+    when (entry) {
+        is UnifiedSearchEntry.Video -> {
+            title = entry.video.title
+            subtitle = "${entry.video.channelTitle} · ${entry.video.duration}"
+            badgeText = if (entry.video.isEmbedRestricted) "Shield Browser" else "YouTube"
+            artUrl = entry.video.thumbnailUrl
+            isRestricted = entry.video.isEmbedRestricted
+        }
+        is UnifiedSearchEntry.Audio -> {
+            title = entry.track.title
+            subtitle = entry.track.artist
+            badgeText = entry.track.provider
+            artUrl = entry.track.artworkUrl
+            isRestricted = false
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = when {
+            isDragging -> LowkeyCard
+            isActive -> LowkeyLime.copy(alpha = 0.14f)
+            else -> LowkeySurface
+        },
+        border = BorderStroke(
+            width = if (isDragging) 1.5.dp else 1.dp,
+            color = when {
+                isDragging -> LowkeyLime
+                isActive -> LowkeyLime.copy(alpha = 0.50f)
+                else -> LowkeyLine
+            }
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onPlay)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 40.dp, height = 44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .then(dragModifier),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DragHandle,
+                    contentDescription = "Drag to reorder track $positionNumber",
+                    tint = if (isDragging) LowkeyLime else LowkeyMuted,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(width = 48.dp, height = 38.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(LowkeyCard),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!artUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = artUrl,
+                        contentDescription = title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.MusicNote,
+                        contentDescription = null,
+                        tint = LowkeyLime,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    color = if (isActive) LowkeyLime else LowkeyText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (isActive) "Playing · $subtitle" else subtitle,
+                        color = if (isActive) LowkeyLime.copy(alpha = 0.85f) else LowkeyMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = LowkeyIce.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, LowkeyIce.copy(alpha = 0.38f))
+                    ) {
+                        Text(
+                            text = if (isRestricted) "Shield" else badgeText,
+                            color = LowkeyIce,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Remove from queue",
+                    tint = LowkeyMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }
@@ -2026,78 +2505,6 @@ private fun ExpandedSeekSlider(
 }
 
 @Composable
-private fun YouTubeQueueRowItem(
-    video: YouTubeItem,
-    isActive: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (isActive) LowkeyLime.copy(alpha = 0.12f) else LowkeySurface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isActive) LowkeyLime.copy(alpha = 0.45f) else LowkeyLine
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            AsyncImage(
-                model = video.thumbnailUrl,
-                contentDescription = video.title,
-                modifier = Modifier
-                    .size(56.dp, 40.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(LowkeyCard),
-                contentScale = ContentScale.Crop
-            )
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = video.title,
-                    color = if (isActive) LowkeyLime else LowkeyText,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "${video.channelTitle} · ${video.duration}",
-                        color = LowkeyMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = LowkeyIce.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, LowkeyIce.copy(alpha = 0.40f))
-                    ) {
-                        Text(
-                            text = if (video.isEmbedRestricted) "Shield Browser" else "YouTube",
-                            color = LowkeyIce,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun LowkeyTutorialOverlay(
     stepIndex: Int,
     onSelectStep: (Int) -> Unit,
@@ -2114,7 +2521,6 @@ fun LowkeyTutorialOverlay(
     val stepIcon = when (step.destination) {
         TutorialDestination.HOME -> Icons.Filled.Home
         TutorialDestination.SEARCH -> Icons.Filled.Search
-        TutorialDestination.DISCOVER -> Icons.Filled.Explore
         TutorialDestination.LIBRARY -> Icons.Filled.LibraryMusic
         TutorialDestination.LOCAL -> Icons.Filled.MusicNote
         TutorialDestination.PLAYER -> Icons.Filled.PlayArrow

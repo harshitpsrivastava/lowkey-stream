@@ -27,17 +27,28 @@ import com.google.common.util.concurrent.MoreExecutors
 import com.lowkey.music.adblock.LowkeyShieldEngine
 import com.lowkey.music.adblock.ShieldConfig
 import com.lowkey.music.data.ApkInstallOutcome
+import com.lowkey.music.data.CandidateBucket
 import com.lowkey.music.data.GitHubUpdateChecker
 import com.lowkey.music.data.GitHubUpdateInfo
+import com.lowkey.music.data.ListenEventKind
 import com.lowkey.music.data.LowkeyPreferences
+import com.lowkey.music.data.OnDeviceTasteEngine
+import com.lowkey.music.data.SongSeedInfo
 import com.lowkey.music.data.SponsorBlockRepository
 import com.lowkey.music.data.SpotubeRepository
+import com.lowkey.music.data.TasteCandidate
+import com.lowkey.music.data.TasteSnapshot
 import com.lowkey.music.model.AppTutorialCatalog
+import com.lowkey.music.model.LowkeyRepeatMode
 import com.lowkey.music.model.EraStyle
 import com.lowkey.music.model.GreetingSchedule
 import com.lowkey.music.model.GreetingSlot
+import com.lowkey.music.model.LocalMusicFolder
 import com.lowkey.music.model.PlaybackSnapshot
+import com.lowkey.music.model.PlaylistCustomization
 import com.lowkey.music.model.PlaylistMix
+import com.lowkey.music.model.PlaylistSourceMode
+import com.lowkey.music.model.QueueOperations
 import com.lowkey.music.model.RegionCatalog
 import com.lowkey.music.model.RegionPreset
 import com.lowkey.music.model.SavedPlaylist
@@ -50,6 +61,8 @@ import com.lowkey.music.model.TutorialDestination
 import com.lowkey.music.model.UnifiedPlaybackSnapshot
 import com.lowkey.music.model.UnifiedSearchEntry
 import com.lowkey.music.model.YouTubeItem
+import com.lowkey.music.playback.AudioSoundProfile
+import com.lowkey.music.playback.LowkeyAudioEffects
 import com.lowkey.music.playback.MediaCacheProvider
 import com.lowkey.music.playback.PlaybackService
 import com.lowkey.music.ui.theme.lowkeyThemeOptions
@@ -70,12 +83,12 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 enum class MainTab(val label: String) {
     HOME("Home"),
     SEARCH("Search"),
-    DISCOVER("Discover"),
     LIBRARY("Library"),
     LOCAL("Local"),
     SETTINGS("Settings")
@@ -99,6 +112,11 @@ data class LowkeyUiState(
     val regionalMoodMixes: List<PlaylistMix> = emptyList(),
     val activePlaylistName: String = "",
     val activePlaylistTracks: List<UnifiedSearchEntry> = emptyList(),
+    val activeDetailMix: PlaylistMix? = null,
+    val playlistCustomizations: Map<String, PlaylistCustomization> = emptyMap(),
+    val playlistAddSearchQuery: String = "",
+    val playlistAddSearchResults: List<UnifiedSearchEntry> = emptyList(),
+    val playlistAddSearching: Boolean = false,
     val playlistCollages: Map<String, List<String>> = emptyMap(),
     val loadingPlaylist: Boolean = false,
     val searchQuery: String = "",
@@ -110,6 +128,8 @@ data class LowkeyUiState(
     val offlineTracks: List<TrackItem> = emptyList(),
     val downloadingIds: Set<String> = emptySet(),
     val localTracks: List<TrackItem> = emptyList(),
+    val localFolders: List<LocalMusicFolder> = emptyList(),
+    val scanningFolders: Boolean = false,
     val directStreams: List<TrackItem> = emptyList(),
     val savedPlaylists: List<SavedPlaylist> = emptyList(),
     val recentSearches: List<String> = emptyList(),
@@ -119,7 +139,7 @@ data class LowkeyUiState(
     val blockedTrackerCount: Int = 0,
     val enabledPlatformIds: Set<String> = SearchPlatformId.defaultIds,
     val restrictionFreeOnly: Boolean = true,
-    val showPreviewResults: Boolean = true,
+    val showPreviewResults: Boolean = false,
     val hiddenPlaylistNames: Set<String> = emptySet(),
     val deleteReadyMixId: String? = null,
     val queue: List<UnifiedSearchEntry> = emptyList(),
@@ -128,11 +148,16 @@ data class LowkeyUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val volume: Float = 0.85f,
+    val audioSoundProfile: AudioSoundProfile = AudioSoundProfile.BALANCED,
+    val audioAntiDistortion: Boolean = true,
+    val audioDataSaver: Boolean = false,
     val shuffleEnabled: Boolean = false,
-    val repeatEnabled: Boolean = false,
+    val repeatMode: LowkeyRepeatMode = LowkeyRepeatMode.OFF,
     val activeYouTubeVideo: YouTubeItem? = null,
     val youtubeIsPlaying: Boolean = false,
-    val youtubeVideoEnabled: Boolean = true,
+    val youtubeVideoEnabled: Boolean = false,
+    val preferOpenAudioGapless: Boolean = false,
+    val shouldPreCueShadow: Boolean = false,
     val youtubePositionMs: Long = 0L,
     val youtubeDurationMs: Long = 0L,
     val activeBrowserVideo: YouTubeItem? = null,
@@ -144,6 +169,8 @@ data class LowkeyUiState(
     val updateDownloadProgress: Float? = null,
     val downloadedUpdateApkPath: String? = null,
     val needsInstallPermission: Boolean = false,
+    val autoUpdateRemindersEnabled: Boolean = true,
+    val showUpdateReminderDialog: Boolean = false,
     val githubUpdateInfo: GitHubUpdateInfo? = null,
     val githubUpdateError: String? = null,
     val statusMessage: String? = null
@@ -162,7 +189,7 @@ data class LowkeyUiState(
         get() = activeYouTubeVideo != null || currentTrack != null
     val nextPreloadYouTubeVideo: YouTubeItem?
         get() {
-            if (queue.size <= 1 || repeatEnabled || shuffleEnabled || activeYouTubeVideo == null) return null
+            if (queue.size <= 1 || shuffleEnabled || activeYouTubeVideo == null) return null
             val idx = currentQueueIndex
             if (idx !in queue.indices) return null
             val nextEntry = queue.getOrNull((idx + 1) % queue.size) as? UnifiedSearchEntry.Video ?: return null
@@ -172,8 +199,19 @@ data class LowkeyUiState(
         }
     val availableSearchPlatformOptions: List<SearchPlatformFilterOption>
         get() = SearchFilterCatalog.options.filter { opt ->
-            opt.id == "all" || opt.id == "spotube" || opt.id == "local" || opt.id in enabledPlatformIds
+            opt.id == "all" || opt.id == "spotube" || opt.id in enabledPlatformIds
         }
+    fun customizationKey(mix: PlaylistMix): String = mix.id.trim().lowercase()
+    fun customizationFor(mix: PlaylistMix): PlaylistCustomization? = playlistCustomizations[customizationKey(mix)]
+    fun effectiveMix(mix: PlaylistMix): PlaylistMix {
+        val c = customizationFor(mix) ?: return mix
+        return mix.copy(
+            name = c.customName.ifBlank { mix.name },
+            subtitle = c.customSubtitle.ifBlank { mix.subtitle },
+            query = c.customQuery.ifBlank { mix.query },
+            badge = c.customMood.ifBlank { mix.badge }.uppercase().take(20)
+        )
+    }
     val unifiedTitle: String
         get() = activeYouTubeVideo?.title ?: currentTrack?.title.orEmpty()
     val unifiedArtist: String
@@ -226,9 +264,15 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
     private var restoredFromSnapshot = false
     private var searchJob: Job? = null
     private var mixLoadJob: Job? = null
+    private var searchMixJob: Job? = null
+    private var searchMixGeneration: Long = 0L
     private var collageWarmupJob: Job? = null
     private var sponsorLookupJob: Job? = null
+    private var hybridPrematchJob: Job? = null
+    private var playlistAddSearchJob: Job? = null
+    private var lastUpdateCheckAttemptMs: Long = 0L
     private var lastSponsorLookupVideoId: String? = null
+    private val hybridVideoOrigins = ConcurrentHashMap<String, YouTubeItem>()
     private var pendingControllerAction: ((MediaController) -> Unit)? = null
     private var recommendationRotationOffset: Int = 0
     private var lastSyncedYtNotificationKey: String? = null
@@ -236,9 +280,19 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
     private var lastSyncedYtDurationMs: Long = -1L
     private var lastPersistedUnifiedPosMs: Long = -1L
     private val blockedCounter = AtomicInteger(0)
+    private val activeFolderScans = AtomicInteger(0)
     @Volatile private var lastShieldFlushMs: Long = 0L
     @Volatile private var cachedInitialSnapshot: PlaybackSnapshot? = null
     @Volatile private var cachedUnifiedSnapshot: UnifiedPlaybackSnapshot? = null
+    @Volatile private var tasteSnapshot: TasteSnapshot = TasteSnapshot()
+    @Volatile private var trackedEntry: UnifiedSearchEntry? = null
+    @Volatile private var trackedStartWallMs: Long = 0L
+    @Volatile private var trackedLastPosMs: Long = 0L
+    @Volatile private var trackedAccumulatedListenMs: Long = 0L
+    @Volatile private var trackedDurationMs: Long = 0L
+    private var consecutiveEarlySkips: Int = 0
+    private val sessionSkippedArtists = mutableSetOf<String>()
+    private var lastCompletedYouTubeId: String? = null
     private val phoneTimeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             refreshGreetingFromPhoneClock()
@@ -273,7 +327,8 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                     val volScaled = intent.getLongExtra(PlaybackService.EXTRA_SEEK_MS, 850L)
                     val target = (volScaled.toFloat() / 1000f).coerceIn(0f, 1f)
                     _uiState.update { it.copy(volume = target) }
-                    _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('volume', $target);")
+                    val mapped = LowkeyAudioEffects.mapVolumeToGain(target, _uiState.value.audioAntiDistortion)
+                    _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('volume', $mapped);")
                 }
                 "duck" -> {
                     val duckScaled = intent.getLongExtra(PlaybackService.EXTRA_SEEK_MS, 1000L)
@@ -320,8 +375,13 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 enabledPlatformIds = prefs.enabledPlatformIds,
                 restrictionFreeOnly = prefs.restrictionFreeOnly,
                 showPreviewResults = prefs.showPreviewResults,
-                youtubeVideoEnabled = prefs.youtubeVideoEnabled,
+                youtubeVideoEnabled = false,
+                preferOpenAudioGapless = prefs.preferOpenAudioGapless,
+                autoUpdateRemindersEnabled = prefs.autoUpdateRemindersEnabled,
                 volume = prefs.volume,
+                audioSoundProfile = AudioSoundProfile.fromId(prefs.audioSoundProfileId),
+                audioAntiDistortion = prefs.audioAntiDistortion,
+                audioDataSaver = prefs.audioDataSaver,
                 appVersionName = installedVersionName,
                 appVersionCode = installedVersionCode,
                 activePlaylistName = regionMixes.firstOrNull()?.name.orEmpty()
@@ -331,12 +391,15 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             val savedOffline = prefs.loadOfflineTracks()
             val savedLocal = prefs.loadLocalTracks()
+            val savedFolders = prefs.loadLocalFolders()
             val savedPlaylists = prefs.loadSavedPlaylists()
+            val savedCustomizations = prefs.loadPlaylistCustomizations()
             val savedCollages = prefs.loadPlaylistCollages()
             val savedUnified = prefs.loadUnifiedPlaybackSnapshot()
             val savedSnapshot = prefs.loadPlaybackSnapshot()
             val savedHidden = prefs.hiddenPlaylistNames
             val recentSearches = prefs.recentSearches
+            tasteSnapshot = prefs.loadTasteSnapshot()
             cachedInitialSnapshot = savedSnapshot
             cachedUnifiedSnapshot = savedUnified
             val filteredRegionMixes = regionMixes.filterNot { it.name.lowercase() in savedHidden }
@@ -347,15 +410,31 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 hiddenNames = savedHidden
             )
 
-            val restoredFromUnified = savedUnified != null && savedUnified.entries.isNotEmpty()
+            val cleanedUnifiedEntries = if (savedUnified != null && savedUnified.entries.isNotEmpty()) {
+                savedUnified.entries.filterNot { entry ->
+                    entry is UnifiedSearchEntry.Audio && (
+                        entry.track.providerId.equals("catalog", ignoreCase = true) ||
+                            entry.track.providerId.equals("podcasts", ignoreCase = true) ||
+                            entry.track.isPreviewOnly
+                        )
+                }
+            } else {
+                emptyList()
+            }
+            val restoredFromUnified = cleanedUnifiedEntries.isNotEmpty()
+            val remappedUnifiedIndex = if (restoredFromUnified && savedUnified != null) {
+                val origActive = savedUnified.entries.getOrNull(savedUnified.currentIndex)
+                val exactMatch = origActive?.let { orig -> cleanedUnifiedEntries.indexOfFirst { it.keyId == orig.keyId } } ?: -1
+                if (exactMatch >= 0) exactMatch else savedUnified.currentIndex.coerceIn(0, cleanedUnifiedEntries.lastIndex)
+            } else -1
             val restoredActiveEntry = if (restoredFromUnified) {
-                savedUnified!!.entries.getOrNull(savedUnified.currentIndex)
+                cleanedUnifiedEntries.getOrNull(remappedUnifiedIndex)
             } else null
 
             _uiState.update { state ->
                 val shouldRestore = state.queue.isEmpty() && restoredFromUnified
-                val restoredEntries = if (shouldRestore) savedUnified!!.entries else state.queue
-                val activeIndex = if (shouldRestore) savedUnified!!.currentIndex else state.currentQueueIndex
+                val restoredEntries = if (shouldRestore) cleanedUnifiedEntries else state.queue
+                val activeIndex = if (shouldRestore) remappedUnifiedIndex else state.currentQueueIndex
                 val activeName = if (shouldRestore && savedUnified!!.playlistName.isNotBlank()) {
                     savedUnified.playlistName
                 } else {
@@ -367,7 +446,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                     state.activeYouTubeVideo
                 }
                 val restoredPlaylistRows = if (shouldRestore && state.activePlaylistTracks.isEmpty() && savedUnified!!.playlistName.isNotBlank()) {
-                    savedUnified.entries
+                    cleanedUnifiedEntries
                 } else {
                     state.activePlaylistTracks
                 }
@@ -376,7 +455,9 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                     regionalMoodMixes = filteredRegionMixes,
                     offlineTracks = savedOffline,
                     localTracks = savedLocal,
+                    localFolders = savedFolders,
                     savedPlaylists = savedPlaylists,
+                    playlistCustomizations = savedCustomizations,
                     playlistCollages = savedCollages,
                     recentSearches = recentSearches,
                     hiddenPlaylistNames = savedHidden,
@@ -387,7 +468,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                     activeYouTubeVideo = restoredYt,
                     youtubeIsPlaying = if (shouldRestore && restoredYt != null) false else state.youtubeIsPlaying,
                     shuffleEnabled = if (shouldRestore) savedUnified!!.shuffleEnabled else state.shuffleEnabled,
-                    repeatEnabled = if (shouldRestore) savedUnified!!.repeatEnabled else state.repeatEnabled
+                    repeatMode = if (shouldRestore) savedUnified!!.repeatMode else state.repeatMode
                 )
             }
             if (restoredFromUnified) {
@@ -408,6 +489,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             fetchPcServerMixes(announce = false)
         }
         checkGitHubUpdates(userInitiated = false)
+        startAutoUpdateReminderTicker()
         startProgressTicker()
         registerPhoneTimeReceiver()
     }
@@ -479,7 +561,6 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         return when (step.destination) {
             TutorialDestination.HOME -> MainTab.HOME
             TutorialDestination.SEARCH -> MainTab.SEARCH
-            TutorialDestination.DISCOVER -> MainTab.DISCOVER
             TutorialDestination.LIBRARY -> MainTab.LIBRARY
             TutorialDestination.LOCAL -> MainTab.LOCAL
             TutorialDestination.PLAYER -> MainTab.HOME
@@ -558,6 +639,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 val controller = runCatching { get() }.getOrNull() ?: return@addListener
                 mediaController = controller
                 controller.volume = _uiState.value.volume
+                syncAudioSettingsToService()
                 controller.addListener(controllerListener)
 
                 if (controller.mediaItemCount > 0) {
@@ -611,20 +693,63 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (isControllerMirroringYouTube()) return
+            if (!_uiState.value.isMixedMediaQueue) {
+                when (reason) {
+                    Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> flushOutgoingTrackedEntry(isNaturalEnd = true)
+                    Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> flushOutgoingTrackedEntry(isNaturalEnd = false)
+                }
+                if (_uiState.value.youtubeVideoEnabled &&
+                    (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
+                ) {
+                    prefs.youtubeVideoEnabled = false
+                    _uiState.update { it.copy(youtubeVideoEnabled = false) }
+                    _youtubeJsCommands.tryEmit("window.__lowkeySetAudioOnly && window.__lowkeySetAudioOnly(true);")
+                }
+            }
             mediaController?.let { syncStateFromController(it) }
+            if (!_uiState.value.isMixedMediaQueue && mediaItem != null) {
+                _uiState.value.currentEntry?.let { entry ->
+                    if (OnDeviceTasteEngine.entryTrackId(entry) == mediaItem.mediaId && trackedEntry == null) {
+                        beginTrackingEntry(entry)
+                    }
+                }
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (isControllerMirroringYouTube()) return
             val state = _uiState.value
             if (playbackState == Player.STATE_ENDED &&
-                state.isMixedMediaQueue &&
-                !state.repeatEnabled &&
                 state.activeYouTubeVideo == null &&
                 state.activeBrowserVideo == null
             ) {
-                skipNext()
-                return
+                when (state.repeatMode) {
+                    LowkeyRepeatMode.ALL -> {
+                        if (state.isMixedMediaQueue) {
+                            skipNext(isAutoAdvance = true)
+                        }
+                        return
+                    }
+                    LowkeyRepeatMode.ONE -> {
+                        state.currentEntry?.let { recordTasteEvent(it, ListenEventKind.REPLAYED) }
+                        mediaController?.let { c ->
+                            c.seekTo(0L)
+                            c.play()
+                        }
+                        return
+                    }
+                    LowkeyRepeatMode.OFF -> {
+                        flushOutgoingTrackedEntry(isNaturalEnd = true)
+                        mediaController?.let { c ->
+                            c.pause()
+                            c.seekTo(0L)
+                        }
+                        _progressState.update { it.copy(audioPositionMs = 0L) }
+                        _uiState.update { it.copy(isPlaying = false, statusMessage = "Playback finished") }
+                        persistUnifiedSnapshot(positionMsOverride = 0L)
+                        return
+                    }
+                }
             }
             mediaController?.let { syncStateFromController(it) }
         }
@@ -637,9 +762,21 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
 
         override fun onRepeatModeChanged(repeatMode: Int) {
             if (!isControllerMirroringYouTube()) {
-                _uiState.update { it.copy(repeatEnabled = repeatMode == Player.REPEAT_MODE_ONE) }
+                _uiState.update { it.copy(repeatMode = media3ToRepeatMode(repeatMode)) }
             }
         }
+    }
+
+    private fun LowkeyRepeatMode.toMedia3(): Int = when (this) {
+        LowkeyRepeatMode.OFF -> Player.REPEAT_MODE_OFF
+        LowkeyRepeatMode.ALL -> Player.REPEAT_MODE_ALL
+        LowkeyRepeatMode.ONE -> Player.REPEAT_MODE_ONE
+    }
+
+    private fun media3ToRepeatMode(mode: Int): LowkeyRepeatMode = when (mode) {
+        Player.REPEAT_MODE_ONE -> LowkeyRepeatMode.ONE
+        Player.REPEAT_MODE_ALL -> LowkeyRepeatMode.ALL
+        else -> LowkeyRepeatMode.OFF
     }
 
     private fun syncStateFromController(controller: MediaController) {
@@ -659,11 +796,18 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         val playing = controller.isPlaying
         _progressState.update { it.copy(audioPositionMs = posMs, audioDurationMs = durMs) }
 
-        if (curState.isMixedMediaQueue) {
+        val syncedRepeat = media3ToRepeatMode(controller.repeatMode)
+        val singleItemStopMode = syncedRepeat == LowkeyRepeatMode.OFF &&
+            existing.isNotEmpty() &&
+            count == 1 &&
+            curState.currentQueueIndex in existing.indices &&
+            currentItem?.mediaId == OnDeviceTasteEngine.entryTrackId(existing[curState.currentQueueIndex])
+
+        if (curState.isMixedMediaQueue || singleItemStopMode) {
             _uiState.update { state ->
                 state.copy(
                     isPlaying = playing,
-                    repeatEnabled = controller.repeatMode == Player.REPEAT_MODE_ONE
+                    repeatMode = syncedRepeat
                 )
             }
             return
@@ -705,9 +849,31 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 activePlaylistName = playlistName,
                 isPlaying = playing,
                 shuffleEnabled = controller.shuffleModeEnabled,
-                repeatEnabled = controller.repeatMode == Player.REPEAT_MODE_ONE
+                repeatMode = syncedRepeat
             )
         }
+    }
+
+    private fun buildUnifiedSnapshot(
+        state: LowkeyUiState,
+        playlistIdHint: String? = null,
+        positionMsOverride: Long? = null
+    ): UnifiedPlaybackSnapshot? {
+        val entries = state.queue
+        if (entries.isEmpty()) return null
+        val cappedEntries = entries.take(50)
+        val idx = state.currentQueueIndex.coerceIn(0, cappedEntries.lastIndex)
+        val posMs = positionMsOverride ?: state.unifiedPositionMs.coerceAtLeast(0L)
+        val playlistId = playlistIdHint ?: cachedUnifiedSnapshot?.playlistId ?: cachedInitialSnapshot?.playlistId ?: "unified"
+        return UnifiedPlaybackSnapshot(
+            playlistId = playlistId,
+            playlistName = state.activePlaylistName.ifBlank { "Now Playing" },
+            entries = cappedEntries,
+            currentIndex = idx,
+            positionMs = posMs,
+            shuffleEnabled = state.shuffleEnabled,
+            repeatMode = state.repeatMode
+        )
     }
 
     private fun persistUnifiedSnapshot(
@@ -715,20 +881,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         playlistIdHint: String? = null,
         positionMsOverride: Long? = null
     ) {
-        val entries = state.queue
-        if (entries.isEmpty()) return
-        val idx = state.currentQueueIndex.coerceIn(0, entries.lastIndex)
-        val posMs = positionMsOverride ?: state.unifiedPositionMs.coerceAtLeast(0L)
-        val playlistId = playlistIdHint ?: cachedUnifiedSnapshot?.playlistId ?: cachedInitialSnapshot?.playlistId ?: "unified"
-        val snap = UnifiedPlaybackSnapshot(
-            playlistId = playlistId,
-            playlistName = state.activePlaylistName.ifBlank { "Now Playing" },
-            entries = entries.take(50),
-            currentIndex = idx.coerceIn(0, minOf(entries.size, 50) - 1),
-            positionMs = posMs,
-            shuffleEnabled = state.shuffleEnabled,
-            repeatEnabled = state.repeatEnabled
-        )
+        val snap = buildUnifiedSnapshot(state, playlistIdHint, positionMsOverride) ?: return
         cachedUnifiedSnapshot = snap
         viewModelScope.launch(Dispatchers.IO) {
             prefs.saveUnifiedPlaybackSnapshot(snap)
@@ -757,7 +910,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                         activeYouTubeVideo = if (activeEntry is UnifiedSearchEntry.Video) activeEntry.video else state.activeYouTubeVideo,
                         youtubeIsPlaying = false,
                         shuffleEnabled = unified.shuffleEnabled,
-                        repeatEnabled = unified.repeatEnabled
+                        repeatMode = unified.repeatMode
                     )
                 }
                 return@launch
@@ -796,6 +949,14 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                     if (playing || kotlin.math.abs(curProg.audioPositionMs - pos) >= 350L || curProg.audioDurationMs != dur) {
                         _progressState.update { it.copy(audioPositionMs = pos, audioDurationMs = dur) }
                     }
+                    if (playing) {
+                        val delta = pos - trackedLastPosMs
+                        if (delta in 1L..2_500L) {
+                            trackedAccumulatedListenMs += delta
+                        }
+                        trackedLastPosMs = pos
+                        if (dur > 0L) trackedDurationMs = dur
+                    }
                     if (_uiState.value.isPlaying != playing) {
                         _uiState.update { it.copy(isPlaying = playing) }
                     }
@@ -825,6 +986,8 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearQueue() {
+        searchMixJob?.cancel()
+        searchMixGeneration++
         _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('pause');")
         _browserJsCommands.tryEmit("window.__lowkeyBrowserControl && window.__lowkeyBrowserControl('pause');")
         syncYouTubeForegroundService(video = null, playing = false)
@@ -887,6 +1050,27 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         val next = !prefs.shieldBlockThirdPartyCookies
         prefs.shieldBlockThirdPartyCookies = next
         _uiState.update { it.copy(shieldConfig = it.shieldConfig.copy(blockThirdPartyCookies = next)) }
+    }
+
+    fun togglePreferOpenAudioGapless() {
+        val next = !prefs.preferOpenAudioGapless
+        prefs.preferOpenAudioGapless = next
+        _uiState.update {
+            it.copy(
+                preferOpenAudioGapless = next,
+                statusMessage = if (next) {
+                    "Open-Audio Gapless Engine ON — audio-only queues prefer Media3 ExoPlayer."
+                } else {
+                    "Open-Audio Gapless Engine OFF — using Dual-Deck YouTube player."
+                }
+            )
+        }
+        val stateNow = _uiState.value
+        if (next && !stateNow.youtubeVideoEnabled) {
+            scheduleHybridPrematch(stateNow.currentQueueIndex)
+        } else {
+            hybridPrematchJob?.cancel()
+        }
     }
 
     fun toggleShieldSponsorSkip() {
@@ -952,7 +1136,9 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             mood = mood.trim().take(32)
         )
         val updated = listOf(playlist) + _uiState.value.savedPlaylists
-        prefs.saveSavedPlaylists(updated)
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.saveSavedPlaylists(updated)
+        }
         _uiState.update {
             it.copy(savedPlaylists = updated, statusMessage = "Created “$cleanName”")
         }
@@ -969,7 +1155,9 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteSavedPlaylist(playlist: SavedPlaylist) {
         val updated = _uiState.value.savedPlaylists.filterNot { it.id == playlist.id }
-        prefs.saveSavedPlaylists(updated)
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.saveSavedPlaylists(updated)
+        }
         _uiState.update {
             it.copy(savedPlaylists = updated, statusMessage = "Removed “${playlist.name}”")
         }
@@ -982,7 +1170,9 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             added.onSuccess { tracks ->
                 val existing = _uiState.value.localTracks
                 val updated = (tracks + existing).distinctBy { it.id }
-                prefs.saveLocalTracks(updated)
+                withContext(Dispatchers.IO) {
+                    prefs.saveLocalTracks(updated)
+                }
                 _uiState.update {
                     it.copy(
                         localTracks = updated,
@@ -997,8 +1187,168 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun removeLocalAudio(track: TrackItem) {
         val updated = _uiState.value.localTracks.filterNot { it.id == track.id }
-        prefs.saveLocalTracks(updated)
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.saveLocalTracks(updated)
+        }
         _uiState.update { it.copy(localTracks = updated, statusMessage = "Removed “${track.title}” from Local") }
+    }
+
+    fun addLocalFolder(treeUri: Uri) {
+        val uriString = treeUri.toString()
+        val label = SpotubeRepository.formatFolderDisplayName(uriString)
+        viewModelScope.launch {
+            activeFolderScans.incrementAndGet()
+            _uiState.update {
+                it.copy(
+                    scanningFolders = true,
+                    statusMessage = "Scanning “$label” for audio files…"
+                )
+            }
+            val scanned = try {
+                repo.scanLocalFolderAudio(treeUri)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (sec: SecurityException) {
+                _uiState.update {
+                    it.copy(
+                        scanningFolders = activeFolderScans.decrementAndGet() > 0,
+                        statusMessage = "Permission denied for “$label”. Please pick the folder again."
+                    )
+                }
+                return@launch
+            } catch (_: Exception) {
+                _uiState.update {
+                    it.copy(
+                        scanningFolders = activeFolderScans.decrementAndGet() > 0,
+                        statusMessage = "Could not scan “$label”. Try choosing a different folder."
+                    )
+                }
+                return@launch
+            }
+            val folderPrefix = "folder:$uriString::"
+            val newFolder = LocalMusicFolder(
+                treeUri = uriString,
+                displayName = label,
+                trackCount = scanned.size
+            )
+            var foldersToSave: List<LocalMusicFolder> = emptyList()
+            var tracksToSave: List<TrackItem> = emptyList()
+            _uiState.update { cur ->
+                val currentTracks = cur.localTracks.filterNot { it.id.startsWith(folderPrefix) }
+                val updatedTracks = (scanned + currentTracks).distinctBy { it.id }
+                val updatedFolders = listOf(newFolder) + cur.localFolders.filterNot { it.treeUri == uriString }
+                foldersToSave = updatedFolders
+                tracksToSave = updatedTracks
+                cur.copy(
+                    scanningFolders = activeFolderScans.decrementAndGet() > 0,
+                    localFolders = updatedFolders,
+                    localTracks = updatedTracks,
+                    statusMessage = if (scanned.isEmpty()) {
+                        "No audio files found in “$label”"
+                    } else {
+                        "Loaded ${scanned.size} ${if (scanned.size == 1) "song" else "songs"} from “$label”"
+                    }
+                )
+            }
+            withContext(Dispatchers.IO) {
+                prefs.saveLocalFolders(foldersToSave)
+                prefs.saveLocalTracks(tracksToSave)
+            }
+        }
+    }
+
+    fun rescanLocalFolders() {
+        val foldersSnapshot = _uiState.value.localFolders
+        if (foldersSnapshot.isEmpty() || _uiState.value.scanningFolders) return
+        viewModelScope.launch {
+            activeFolderScans.incrementAndGet()
+            _uiState.update {
+                it.copy(
+                    scanningFolders = true,
+                    statusMessage = "Rescanning ${foldersSnapshot.size} linked ${if (foldersSnapshot.size == 1) "folder" else "folders"}…"
+                )
+            }
+            val resultsByUri = mutableMapOf<String, List<TrackItem>>()
+            val revokedNames = mutableListOf<String>()
+            for (folder in foldersSnapshot) {
+                val uri = Uri.parse(folder.treeUri)
+                try {
+                    resultsByUri[folder.treeUri] = repo.scanLocalFolderAudio(uri)
+                } catch (cancel: kotlinx.coroutines.CancellationException) {
+                    throw cancel
+                } catch (_: SecurityException) {
+                    revokedNames.add(folder.displayName)
+                } catch (_: Exception) {
+                    // Keep previously loaded tracks for folders that failed transiently.
+                }
+            }
+            var foldersToSave: List<LocalMusicFolder> = emptyList()
+            var tracksToSave: List<TrackItem> = emptyList()
+            var syncedCount = 0
+            var syncedFolderCount = 0
+            _uiState.update { cur ->
+                val activeUris = cur.localFolders.map { it.treeUri }.toSet()
+                val updatedPrefixes = resultsByUri.keys.filter { it in activeUris }.map { "folder:$it::" }
+                val untouchedTracks = cur.localTracks.filterNot { track ->
+                    updatedPrefixes.any { prefix -> track.id.startsWith(prefix) }
+                }
+                val newScanned = resultsByUri
+                    .filterKeys { it in activeUris }
+                    .values
+                    .flatten()
+                val updatedTracks = (newScanned + untouchedTracks).distinctBy { it.id }
+                val updatedFolders = cur.localFolders.map { folder ->
+                    val fresh = resultsByUri[folder.treeUri]
+                    if (fresh != null) folder.copy(trackCount = fresh.size) else folder
+                }
+                syncedCount = newScanned.size
+                syncedFolderCount = updatedFolders.size
+                foldersToSave = updatedFolders
+                tracksToSave = updatedTracks
+                val msg = if (revokedNames.isNotEmpty()) {
+                    "Re-add ${revokedNames.joinToString(", ")} to restore folder permission."
+                } else {
+                    "Synced $syncedCount ${if (syncedCount == 1) "song" else "songs"} across $syncedFolderCount ${if (syncedFolderCount == 1) "folder" else "folders"}"
+                }
+                cur.copy(
+                    scanningFolders = activeFolderScans.decrementAndGet() > 0,
+                    localFolders = updatedFolders,
+                    localTracks = updatedTracks,
+                    statusMessage = msg
+                )
+            }
+            withContext(Dispatchers.IO) {
+                prefs.saveLocalFolders(foldersToSave)
+                prefs.saveLocalTracks(tracksToSave)
+            }
+        }
+    }
+
+    fun removeLocalFolder(folder: LocalMusicFolder) {
+        val folderPrefix = "folder:${folder.treeUri}::"
+        var foldersToSave: List<LocalMusicFolder> = emptyList()
+        var tracksToSave: List<TrackItem> = emptyList()
+        _uiState.update { cur ->
+            val updatedFolders = cur.localFolders.filterNot { it.treeUri == folder.treeUri }
+            val updatedTracks = cur.localTracks.filterNot { it.id.startsWith(folderPrefix) }
+            foldersToSave = updatedFolders
+            tracksToSave = updatedTracks
+            cur.copy(
+                localFolders = updatedFolders,
+                localTracks = updatedTracks,
+                statusMessage = "Removed folder “${folder.displayName}”"
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                getApplication<Application>().contentResolver.releasePersistableUriPermission(
+                    Uri.parse(folder.treeUri),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            prefs.saveLocalFolders(foldersToSave)
+            prefs.saveLocalTracks(tracksToSave)
+        }
     }
 
     fun addDirectStream(title: String, artist: String, audioUrl: String, sourceUrl: String): Boolean {
@@ -1400,108 +1750,207 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 return@launch
             }
 
-            val isSearchMix = mix.id == SearchTasteCatalog.SEARCH_MIX_ID
-            val rawQueries = (mix.seedQueries.filter { it.isNotBlank() } + mix.query)
+            val customization = snapshot.customizationFor(mix)
+            val resolvedMix = snapshot.effectiveMix(mix)
+            val sourceMode = customization?.sourceMode ?: PlaylistSourceMode.YOUTUBE_MUSIC
+
+            if (customization?.hasCustomTrackList == true) {
+                val customEntries = customization.customTracks
+                val loadedCollage = extractCollageFromEntries(customEntries)
+                var updatedCollagesForSave: Map<String, List<String>>? = null
+                _uiState.update { state ->
+                    val mergedCollages = if (loadedCollage.isNotEmpty()) {
+                        state.playlistCollages.toMutableMap().apply {
+                            put(state.collageKey(mix), loadedCollage)
+                            updatedCollagesForSave = this
+                        }
+                    } else state.playlistCollages
+                    state.copy(
+                        loadingPlaylist = false,
+                        activePlaylistName = resolvedMix.name,
+                        activePlaylistTracks = customEntries,
+                        playlistCollages = mergedCollages,
+                        statusMessage = if (customEntries.isEmpty()) "Playlist is empty — add YouTube Music songs" else "${customEntries.size} saved songs ready"
+                    )
+                }
+                updatedCollagesForSave?.let { toSave ->
+                    withContext(Dispatchers.IO) { prefs.savePlaylistCollages(toSave) }
+                }
+                if (customEntries.isNotEmpty() && autoPlay) {
+                    playUnifiedQueue(entries = customEntries, startIndex = 0, playlistId = resolvedMix.id, playlistName = resolvedMix.name)
+                }
+                return@launch
+            }
+
+            val isSearchMix = resolvedMix.id == SearchTasteCatalog.SEARCH_MIX_ID
+            val rawQueries = (resolvedMix.seedQueries.filter { it.isNotBlank() } + resolvedMix.query)
                 .distinct()
                 .take(if (isSearchMix) 4 else 2)
 
             var loadedEntries: List<UnifiedSearchEntry> = emptyList()
-            var usedPreviewFallback = false
+            val wantYouTubeMusic = sourceMode != PlaylistSourceMode.OPEN_AUDIO && youtubeEnabled
+            val wantOpenAudio = sourceMode != PlaylistSourceMode.YOUTUBE_MUSIC || !youtubeEnabled
 
-            if (youtubeEnabled) {
-                val perSeedBatches = withContext(Dispatchers.IO) {
-                    rawQueries.map { rawQuery ->
+            if (wantYouTubeMusic) {
+                val snapTaste = tasteSnapshot
+                val isPersonalHistoryMix = isSearchMix || resolvedMix.id.startsWith("pc-")
+                val personalSeedVideoId = if (isPersonalHistoryMix) {
+                    lastCompletedYouTubeId
+                        ?: OnDeviceTasteEngine.pickTopSeedVideoIds(snapTaste, maxCount = 1).firstOrNull()
+                } else null
+                val personalSeedArtist = if (isPersonalHistoryMix) {
+                    OnDeviceTasteEngine.pickTopSeedArtists(snapTaste, maxCount = 1).firstOrNull()
+                        ?: snapshot.recentSearches.firstOrNull()
+                } else null
+
+                val collectedCandidates = withContext(Dispatchers.IO) {
+                    val searchDeferreds = rawQueries.map { rawQuery ->
                         async {
-                            val ytQuery = buildYouTubePlaylistQuery(rawQuery, mix, snapshot)
+                            val ytQuery = buildYouTubePlaylistQuery(rawQuery, resolvedMix, snapshot)
                             runCatching {
-                                repo.searchYouTubeEmbeddable(
-                                    serverBaseUrl = snapshot.serverBaseUrl,
+                                repo.searchYouTubeMusic(
                                     query = ytQuery,
                                     limit = if (rawQueries.size > 1) 8 else 16,
                                     embeddableOnly = true,
+                                    singleTracksOnly = true,
+                                    regionCode = storeCode.ifBlank { "US" },
                                     usePcServer = snapshot.usePcServer,
-                                    singleTracksOnly = true
+                                    serverBaseUrl = snapshot.serverBaseUrl
                                 )
                             }.getOrDefault(emptyList())
                         }
-                    }.map { it.await() }
-                }
-                // Round-robin interleave across search seeds & genre recommendations, keeping restriction-free single songs only.
-                val collectedVideos = linkedMapOf<String, YouTubeItem>()
-                val seenNormalizedTitles = mutableSetOf<String>()
-                val maxLen = perSeedBatches.maxOfOrNull { it.size } ?: 0
-                for (round in 0 until maxLen) {
-                    for (batch in perSeedBatches) {
-                        if (round >= batch.size) continue
-                        val video = batch[round]
-                        if (video.videoId.isBlank() || video.isEmbedRestricted || collectedVideos.containsKey(video.videoId)) continue
-                        if (!repo.isSingleMusicTrackVideo(video)) continue
-                        val rawHead = video.title.lowercase()
-                            .split(Regex("\\s*[|\\-(\\[]\\s*"))
-                            .firstOrNull()
-                            .orEmpty()
-                        val normTitle = rawHead
-                            .replace(Regex("\\b(official|audio|video|lyrics|lyric|full|song|hd|4k)\\b"), " ")
-                            .replace(Regex("[^a-z0-9\\s]"), " ")
-                            .replace(Regex("\\s+"), " ")
-                            .trim()
-                            .take(28)
-                        if (normTitle.length >= 4 && !seenNormalizedTitles.add(normTitle)) continue
-                        collectedVideos[video.videoId] = video
-                        if (collectedVideos.size >= 16) break
                     }
-                    if (collectedVideos.size >= 16) break
+
+                    // Personalized mixes start Stage 1 RD/related-artist calls in parallel from history;
+                    // themed/regional mixes wait for their own top search result so they never get hijacked by unrelated history.
+                    val radioDeferred = async {
+                        if (!personalSeedVideoId.isNullOrBlank()) {
+                            runCatching {
+                                repo.fetchYouTubeRadioCandidates(
+                                    seedVideoId = personalSeedVideoId,
+                                    limit = 16,
+                                    embeddableOnly = true,
+                                    singleTracksOnly = true,
+                                    regionCode = storeCode.ifBlank { "US" }
+                                )
+                            }.getOrDefault(emptyList())
+                        } else emptyList()
+                    }
+
+                    val searchBatches = searchDeferreds.map { it.await() }
+                    var radioBatch = radioDeferred.await()
+
+                    val topThemeVideo = searchBatches.flatten().firstOrNull {
+                        !it.isEmbedRestricted && repo.isSingleMusicTrackVideo(it)
+                    }
+                    if (radioBatch.isEmpty() && topThemeVideo != null) {
+                        radioBatch = runCatching {
+                            repo.fetchYouTubeRadioCandidates(
+                                seedVideoId = topThemeVideo.videoId,
+                                limit = if (isPersonalHistoryMix) 12 else 10,
+                                embeddableOnly = true,
+                                singleTracksOnly = true,
+                                regionCode = storeCode.ifBlank { "US" }
+                            )
+                        }.getOrDefault(emptyList())
+                    }
+
+                    val discoverySeedArtist = personalSeedArtist
+                        ?: topThemeVideo?.let { repo.resolveArtistForVideoSeed(it, storeCode) }
+                    val discoveryBatch = if (!discoverySeedArtist.isNullOrBlank()) {
+                        val recentLower = snapshot.recentSearches.map { it.trim().lowercase() }.toSet()
+                        val relatedArtists = runCatching {
+                            repo.fetchRelatedArtistNames(discoverySeedArtist, limit = 4)
+                        }.getOrDefault(emptyList())
+                            .filter { it.lowercase() !in recentLower }
+                            .take(2)
+                        relatedArtists.map { related ->
+                            async {
+                                val styleSuffix = mix.style.takeIf { it.isNotBlank() && !isPersonalHistoryMix } ?: "top"
+                                runCatching {
+                                    repo.searchYouTubeEmbeddable(
+                                        serverBaseUrl = snapshot.serverBaseUrl,
+                                        query = "$related $styleSuffix songs",
+                                        limit = 4,
+                                        embeddableOnly = true,
+                                        usePcServer = snapshot.usePcServer,
+                                        singleTracksOnly = true
+                                    )
+                                }.getOrDefault(emptyList())
+                            }
+                        }.flatMap { it.await() }
+                    } else emptyList()
+
+                    val searchBucket = if (isPersonalHistoryMix) CandidateBucket.FAMILIAR else CandidateBucket.REGION_MOOD
+                    val radioBucket = if (isPersonalHistoryMix) CandidateBucket.RADIO_MIX else CandidateBucket.REGION_MOOD
+                    buildList {
+                        searchBatches.forEach { batch ->
+                            batch.forEach { video ->
+                                if (!video.isEmbedRestricted && repo.isSingleMusicTrackVideo(video)) {
+                                    add(TasteCandidate(UnifiedSearchEntry.Video(video), searchBucket))
+                                }
+                            }
+                        }
+                        radioBatch.forEach { video ->
+                            if (!video.isEmbedRestricted && repo.isSingleMusicTrackVideo(video)) {
+                                add(TasteCandidate(UnifiedSearchEntry.Video(video), radioBucket))
+                            }
+                        }
+                        discoveryBatch.forEach { video ->
+                            if (!video.isEmbedRestricted && repo.isSingleMusicTrackVideo(video)) {
+                                add(TasteCandidate(UnifiedSearchEntry.Video(video), CandidateBucket.RELATED_DISCOVERY))
+                            }
+                        }
+                    }
                 }
-                loadedEntries = collectedVideos.values.map { UnifiedSearchEntry.Video(it) }
+
+                // Stage 2 (On-device decayed scoring) + Stage 3 (dedup, artist spacing, 70/20/10 interleaving)
+                val scored = OnDeviceTasteEngine.scoreCandidates(
+                    snapshot = snapTaste,
+                    candidates = collectedCandidates,
+                    mode = snapshot.greetingSlot.mode,
+                    preferOpenAudioGapless = isHybridGaplessActive(snapshot)
+                )
+                loadedEntries = OnDeviceTasteEngine.sequenceCandidates(
+                    scored = scored,
+                    targetSize = 18,
+                    minArtistGap = 3
+                )
             }
 
-            if (loadedEntries.isEmpty()) {
-                val audioEnabled = enabled.filterNot { it == SearchPlatformId.YOUTUBE.id }.toSet()
+            if (wantOpenAudio && (loadedEntries.isEmpty() || sourceMode == PlaylistSourceMode.HYBRID)) {
+                val audioEnabled = enabled.filterNot {
+                    it == SearchPlatformId.YOUTUBE.id || it == "podcasts" || it == "local" || it == "catalog"
+                }.toSet()
                 if (audioEnabled.isNotEmpty()) {
-                    val primaryQuery = rawQueries.firstOrNull().orEmpty().ifBlank { mix.name }
+                    val primaryQuery = rawQueries.firstOrNull().orEmpty().ifBlank { resolvedMix.name }
                     val fullAudio = withContext(Dispatchers.IO) {
                         runCatching {
                             repo.searchSpotubeTracks(
                                 query = primaryQuery,
                                 storeCode = storeCode,
-                                limit = 15,
+                                limit = if (sourceMode == PlaylistSourceMode.HYBRID) 6 else 15,
                                 enabledPlatforms = audioEnabled,
                                 includePreviews = false
                             )
                         }.getOrDefault(emptyList())
                     }
-                    var pickedTracks = fullAudio
-                    if (pickedTracks.isEmpty() && snapshot.showPreviewResults && SearchPlatformId.CATALOG.id in audioEnabled) {
-                        val previewAudio = withContext(Dispatchers.IO) {
-                            runCatching {
-                                repo.searchSpotubeTracks(
-                                    query = primaryQuery,
-                                    storeCode = storeCode,
-                                    limit = 15,
-                                    enabledPlatforms = audioEnabled,
-                                    includePreviews = true
-                                )
-                            }.getOrDefault(emptyList())
-                        }
-                        if (previewAudio.isNotEmpty()) {
-                            pickedTracks = previewAudio
-                            usedPreviewFallback = true
-                        }
+                    loadedEntries = if (sourceMode == PlaylistSourceMode.HYBRID && loadedEntries.isNotEmpty()) {
+                        (loadedEntries + fullAudio.map { UnifiedSearchEntry.Audio(it) }).distinctBy { it.keyId }
+                    } else {
+                        fullAudio.map { UnifiedSearchEntry.Audio(it) }
                     }
-                    loadedEntries = pickedTracks.map { UnifiedSearchEntry.Audio(it) }
                 }
             }
 
             val loadedCollage = extractCollageFromEntries(loadedEntries)
             val statusMsg = when {
-                loadedEntries.isEmpty() && youtubeEnabled ->
-                    "No restriction-free YouTube songs found for ${mix.name}."
+                loadedEntries.isEmpty() && wantYouTubeMusic ->
+                    "No restriction-free YouTube Music songs found for ${resolvedMix.name}."
                 loadedEntries.isEmpty() ->
-                    "No songs found matching your Settings filters for ${mix.name}."
+                    "No songs found matching your Settings filters for ${resolvedMix.name}."
                 loadedEntries.first() is UnifiedSearchEntry.Video ->
-                    "${loadedEntries.size} restriction-free YouTube songs ready"
-                usedPreviewFallback ->
-                    "${loadedEntries.size} 30s preview tracks ready (enable YouTube for full songs)"
+                    "${loadedEntries.size} YouTube Music songs ready"
                 else ->
                     "${loadedEntries.size} open tracks ready"
             }
@@ -1528,6 +1977,277 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             }
             if (loadedEntries.isNotEmpty() && autoPlay) {
                 playUnifiedQueue(entries = loadedEntries, startIndex = 0, playlistId = mix.id, playlistName = mix.name)
+            }
+        }
+    }
+
+    fun openPlaylistDetail(mix: PlaylistMix) {
+        val state = _uiState.value
+        val resolved = state.effectiveMix(mix)
+        val cust = state.customizationFor(mix)
+        val initialTracks = if (cust?.hasCustomTrackList == true) cust.customTracks else emptyList()
+        _uiState.update {
+            it.copy(
+                activeDetailMix = mix,
+                activePlaylistName = resolved.name,
+                activePlaylistTracks = initialTracks,
+                loadingPlaylist = cust?.hasCustomTrackList != true,
+                deleteReadyMixId = null
+            )
+        }
+        openAndPlayMix(mix, autoPlay = false)
+    }
+
+    fun closePlaylistDetail() {
+        playlistAddSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                activeDetailMix = null,
+                playlistAddSearchQuery = "",
+                playlistAddSearchResults = emptyList(),
+                playlistAddSearching = false
+            )
+        }
+    }
+
+    fun refreshActivePlaylistFromSource() {
+        val mix = _uiState.value.activeDetailMix ?: return
+        val key = _uiState.value.customizationKey(mix)
+        val existing = _uiState.value.playlistCustomizations[key]
+        if (existing?.hasCustomTrackList == true) {
+            val updatedMap = _uiState.value.playlistCustomizations.toMutableMap().apply {
+                put(key, existing.copy(hasCustomTrackList = false, customTracks = emptyList()))
+            }
+            _uiState.update { it.copy(playlistCustomizations = updatedMap) }
+            viewModelScope.launch(Dispatchers.IO) { prefs.savePlaylistCustomizations(updatedMap) }
+        }
+        openAndPlayMix(mix, autoPlay = false)
+    }
+
+    fun playPlaylistFromDetail(startIndex: Int = 0, shuffle: Boolean = false) {
+        val state = _uiState.value
+        val entries = state.activePlaylistTracks
+        if (entries.isEmpty()) return
+        val mix = state.activeDetailMix?.let { state.effectiveMix(it) }
+        val playlistName = mix?.name ?: state.activePlaylistName.ifBlank { "Playlist" }
+        val playlistId = mix?.id ?: playlistName
+        val queueToPlay = if (shuffle && entries.size > 1) entries.shuffled() else entries
+        val idx = if (shuffle) 0 else startIndex.coerceIn(0, queueToPlay.lastIndex)
+        playUnifiedQueue(
+            entries = queueToPlay,
+            startIndex = idx,
+            playlistId = playlistId,
+            playlistName = playlistName
+        )
+    }
+
+    fun addPlaylistToQueue() {
+        val state = _uiState.value
+        val entries = state.activePlaylistTracks
+        if (entries.isEmpty()) return
+        if (state.queue.isEmpty()) {
+            playPlaylistFromDetail(startIndex = 0, shuffle = false)
+            return
+        }
+        val existingIds = state.queue.map { it.keyId }.toSet()
+        val toAppend = entries.filterNot { it.keyId in existingIds }.ifEmpty { entries }
+        val hadMixed = state.isMixedMediaQueue
+        val updatedQueue = state.queue + toAppend
+        _uiState.update {
+            it.copy(
+                queue = updatedQueue,
+                statusMessage = "Added ${toAppend.size} ${if (toAppend.size == 1) "song" else "songs"} to queue"
+            )
+        }
+        persistUnifiedSnapshot()
+        runWithController { controller ->
+            val activeRepeat = _uiState.value.repeatMode
+            val appendedVideo = toAppend.any { it is UnifiedSearchEntry.Video }
+            if (!hadMixed && activeRepeat != LowkeyRepeatMode.OFF && !appendedVideo) {
+                ensureControllerQueueLoaded(controller, _uiState.value)
+                toAppend.filterIsInstance<UnifiedSearchEntry.Audio>().forEach { entry ->
+                    controller.addMediaItem(
+                        toMediaItem(entry.track, "queue", _uiState.value.activePlaylistName.ifBlank { "Queue" })
+                    )
+                }
+                if (controller.playbackState == Player.STATE_IDLE) {
+                    controller.prepare()
+                }
+            } else if (!hadMixed && appendedVideo && state.currentEntry is UnifiedSearchEntry.Audio) {
+                val curIdx = controller.currentMediaItemIndex
+                if (curIdx >= 0 && curIdx + 1 < controller.mediaItemCount) {
+                    controller.removeMediaItems(curIdx + 1, controller.mediaItemCount)
+                }
+            }
+        }
+    }
+
+    private fun persistActivePlaylistTracks(updatedTracks: List<UnifiedSearchEntry>) {
+        val cappedTracks = updatedTracks.take(50)
+        val state = _uiState.value
+        val mix = state.activeDetailMix ?: return
+        val key = state.customizationKey(mix)
+        val prev = state.playlistCustomizations[key] ?: PlaylistCustomization(playlistKey = key)
+        val updatedCust = prev.copy(
+            customTracks = cappedTracks,
+            hasCustomTrackList = true
+        )
+        val updatedMap = state.playlistCustomizations.toMutableMap().apply { put(key, updatedCust) }.toMap()
+        val collageUrls = extractCollageFromEntries(cappedTracks)
+        var collagesToSave: Map<String, List<String>>? = null
+        _uiState.update { cur ->
+            val nextCollages = if (collageUrls.isNotEmpty()) {
+                val merged = cur.playlistCollages.toMutableMap().apply {
+                    put(cur.collageKey(mix), collageUrls)
+                }.toMap()
+                collagesToSave = merged
+                merged
+            } else cur.playlistCollages
+            cur.copy(
+                activePlaylistTracks = cappedTracks,
+                playlistCustomizations = updatedMap,
+                playlistCollages = nextCollages
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.savePlaylistCustomizations(updatedMap)
+            collagesToSave?.let { prefs.savePlaylistCollages(it) }
+        }
+    }
+
+    fun addEntryToActivePlaylist(entry: UnifiedSearchEntry) {
+        val cur = _uiState.value.activePlaylistTracks
+        if (cur.any { it.keyId == entry.keyId }) return
+        if (cur.size >= 50) {
+            _uiState.update { it.copy(statusMessage = "Playlist is full (50 songs max)") }
+            return
+        }
+        persistActivePlaylistTracks(cur + entry)
+        _uiState.update { it.copy(statusMessage = "Added song to playlist") }
+    }
+
+    fun removeEntryFromActivePlaylist(index: Int) {
+        val cur = _uiState.value.activePlaylistTracks
+        if (index !in cur.indices) return
+        val updated = cur.toMutableList().apply { removeAt(index) }
+        persistActivePlaylistTracks(updated)
+        _uiState.update { it.copy(statusMessage = "Removed song from playlist") }
+    }
+
+    fun moveEntryInActivePlaylist(fromIndex: Int, toIndex: Int) {
+        val cur = _uiState.value.activePlaylistTracks
+        if (fromIndex !in cur.indices || toIndex !in cur.indices || fromIndex == toIndex) return
+        val updated = cur.toMutableList().apply {
+            val moved = removeAt(fromIndex)
+            add(toIndex, moved)
+        }
+        persistActivePlaylistTracks(updated)
+    }
+
+    fun saveActivePlaylistSettings(
+        name: String,
+        subtitle: String,
+        mood: String,
+        query: String,
+        sourceMode: PlaylistSourceMode
+    ) {
+        val state = _uiState.value
+        val mix = state.activeDetailMix ?: return
+        val key = state.customizationKey(mix)
+        val cleanName = name.trim().take(42).ifBlank { mix.name }
+        val cleanSub = subtitle.trim().take(64)
+        val cleanMood = mood.trim().take(24)
+        val cleanQuery = query.trim().take(120).ifBlank { mix.query }
+        val prev = state.playlistCustomizations[key] ?: PlaylistCustomization(playlistKey = key)
+        val sourceChanged = prev.sourceMode != sourceMode || (cleanQuery != state.effectiveMix(mix).query && !prev.hasCustomTrackList)
+        val updatedCust = prev.copy(
+            customName = cleanName,
+            customSubtitle = cleanSub,
+            customMood = cleanMood,
+            customQuery = cleanQuery,
+            sourceMode = sourceMode,
+            hasCustomTrackList = if (prev.sourceMode != sourceMode) false else prev.hasCustomTrackList,
+            customTracks = if (prev.sourceMode != sourceMode) emptyList() else prev.customTracks
+        )
+        val updatedMap = state.playlistCustomizations.toMutableMap().apply { put(key, updatedCust) }.toMap()
+        _uiState.update { cur ->
+            cur.copy(
+                playlistCustomizations = updatedMap,
+                activePlaylistName = cleanName,
+                activePlaylistTracks = if (sourceChanged) emptyList() else cur.activePlaylistTracks,
+                loadingPlaylist = if (sourceChanged) true else cur.loadingPlaylist,
+                statusMessage = "Saved playlist settings for “$cleanName”"
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.savePlaylistCustomizations(updatedMap)
+        }
+        if (sourceChanged) {
+            openAndPlayMix(mix, autoPlay = false)
+        }
+    }
+
+    fun resetActivePlaylistEdits() {
+        val state = _uiState.value
+        val mix = state.activeDetailMix ?: return
+        val key = state.customizationKey(mix)
+        val updatedMap = state.playlistCustomizations.toMutableMap().apply { remove(key) }.toMap()
+        _uiState.update {
+            it.copy(
+                playlistCustomizations = updatedMap,
+                activePlaylistName = mix.name,
+                activePlaylistTracks = emptyList(),
+                loadingPlaylist = true,
+                statusMessage = "Playlist reset to default"
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.savePlaylistCustomizations(updatedMap)
+        }
+        openAndPlayMix(mix, autoPlay = false)
+    }
+
+    fun updatePlaylistAddQuery(query: String) {
+        _uiState.update { it.copy(playlistAddSearchQuery = query) }
+    }
+
+    fun clearPlaylistAddSearch() {
+        playlistAddSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                playlistAddSearchQuery = "",
+                playlistAddSearchResults = emptyList(),
+                playlistAddSearching = false
+            )
+        }
+    }
+
+    fun searchSongsForPlaylist(query: String) {
+        val clean = query.trim()
+        _uiState.update { it.copy(playlistAddSearchQuery = clean) }
+        if (clean.length < 2) return
+        playlistAddSearchJob?.cancel()
+        playlistAddSearchJob = viewModelScope.launch {
+            _uiState.update { it.copy(playlistAddSearching = true) }
+            val storeCode = _uiState.value.selectedLocation.storeCode.ifBlank { "US" }
+            val ytItems = withContext(Dispatchers.IO) {
+                runCatching {
+                    repo.searchYouTubeMusic(
+                        query = clean,
+                        limit = 12,
+                        embeddableOnly = true,
+                        singleTracksOnly = true,
+                        regionCode = storeCode,
+                        usePcServer = _uiState.value.usePcServer,
+                        serverBaseUrl = _uiState.value.serverBaseUrl
+                    )
+                }.getOrDefault(emptyList())
+            }
+            _uiState.update {
+                it.copy(
+                    playlistAddSearching = false,
+                    playlistAddSearchResults = ytItems.map { v -> UnifiedSearchEntry.Video(v) }
+                )
             }
         }
     }
@@ -1618,7 +2338,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                         storeCode = store,
                         limit = 16,
                         enabledPlatforms = enabled,
-                        includePreviews = snapshot.showPreviewResults
+                        includePreviews = false
                     )
                 }.getOrDefault(emptyList())
             }
@@ -1683,7 +2403,14 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
         val audioBuckets = linkedMapOf<String, MutableList<UnifiedSearchEntry>>()
-        spotubeTracks.forEach { track ->
+        spotubeTracks
+            .filterNot {
+                it.providerId.equals("catalog", ignoreCase = true) ||
+                    it.providerId.equals("podcasts", ignoreCase = true) ||
+                    it.providerId.equals("local", ignoreCase = true) ||
+                    it.isPreviewOnly
+            }
+            .forEach { track ->
             val pid = track.providerId.lowercase().ifBlank { "spotube" }
             audioBuckets.getOrPut(pid) { mutableListOf() }.add(UnifiedSearchEntry.Audio(track))
         }
@@ -1695,14 +2422,11 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
 
         return when (selectedPlatform) {
             "all" -> {
-                val order = listOf(
-                    "local", "youtube", "audius", "radio", "archive",
-                    "podcasts", "musicbrainz", "catalog", "spotube"
-                )
+                // YouTube first, then Spotube, then the rest (Open Podcasts & Local excluded from search).
+                val order = listOf("youtube", "spotube", "audius", "archive", "radio", "musicbrainz")
                 val buckets = mutableListOf<List<UnifiedSearchEntry>>()
                 order.forEach { pid ->
                     when (pid) {
-                        "local" -> if (localMatches.isNotEmpty()) buckets.add(localMatches)
                         "youtube" -> if (ytBucket.isNotEmpty()) buckets.add(ytBucket)
                         else -> if (pid in enabledPlatforms || pid == "spotube") {
                             audioBuckets[pid]?.takeIf { it.isNotEmpty() }?.let { buckets.add(it) }
@@ -1719,14 +2443,23 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                         if (i < bucket.size) interleaved.add(bucket[i])
                     }
                 }
-                interleaved
+                interleaved.distinctBy { it.keyId }
             }
-            "local" -> localMatches
-            "youtube" -> ytBucket
-            "spotube" -> spotubeTracks.map { UnifiedSearchEntry.Audio(it) }
+            "youtube" -> ytBucket.distinctBy { it.keyId }
+            "spotube" -> spotubeTracks
+                .filterNot {
+                    it.providerId.equals("catalog", ignoreCase = true) ||
+                        it.providerId.equals("podcasts", ignoreCase = true) ||
+                        it.providerId.equals("local", ignoreCase = true) ||
+                        it.isPreviewOnly
+                }
+                .map { UnifiedSearchEntry.Audio(it) }
+                .distinctBy { it.keyId }
+            "podcasts", "local", "catalog" -> emptyList()
             else -> spotubeTracks
                 .filter { it.providerId.equals(selectedPlatform, ignoreCase = true) }
                 .map { UnifiedSearchEntry.Audio(it) }
+                .distinctBy { it.keyId }
         }
     }
 
@@ -1814,6 +2547,72 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    private fun isHybridGaplessActive(state: LowkeyUiState): Boolean =
+        !state.youtubeVideoEnabled && state.preferOpenAudioGapless
+
+    private fun upgradeEntrySyncIfHybrid(
+        entry: UnifiedSearchEntry,
+        state: LowkeyUiState
+    ): UnifiedSearchEntry {
+        if (!isHybridGaplessActive(state)) return entry
+        val vid = (entry as? UnifiedSearchEntry.Video)?.video ?: return entry
+        if (vid.isEmbedRestricted) return entry
+        val match = repo.findCachedOrLocalOpenAudioMatch(
+            video = vid,
+            localTracks = state.localTracks,
+            offlineTracks = state.offlineTracks
+        ) ?: return entry
+        val gaplessTrack = match.copy(
+            provider = if (match.provider.contains("Gapless")) match.provider else "${match.provider} · Gapless"
+        )
+        hybridVideoOrigins[gaplessTrack.id] = vid
+        return UnifiedSearchEntry.Audio(gaplessTrack)
+    }
+
+    private fun scheduleHybridPrematch(currentIndex: Int) {
+        hybridPrematchJob?.cancel()
+        val snapshot = _uiState.value
+        if (!isHybridGaplessActive(snapshot) || snapshot.queue.size <= 1 || currentIndex !in snapshot.queue.indices) return
+        hybridPrematchJob = viewModelScope.launch {
+            val offsets = listOf(1, 2).distinct()
+            for (offset in offsets) {
+                val targetIdx = (currentIndex + offset) % snapshot.queue.size
+                if (targetIdx == currentIndex) continue
+                val curState = _uiState.value
+                if (!isHybridGaplessActive(curState)) return@launch
+                val entry = curState.queue.getOrNull(targetIdx) as? UnifiedSearchEntry.Video ?: continue
+                if (entry.video.isEmbedRestricted) continue
+                val match = repo.findOpenAudioSubstitute(
+                    video = entry.video,
+                    localTracks = curState.localTracks,
+                    offlineTracks = curState.offlineTracks,
+                    enabledPlatforms = curState.enabledPlatformIds
+                ) ?: continue
+                val gaplessTrack = match.copy(
+                    provider = if (match.provider.contains("Gapless")) match.provider else "${match.provider} · Gapless"
+                )
+                hybridVideoOrigins[gaplessTrack.id] = entry.video
+                _uiState.update { latest ->
+                    val existing = latest.queue.getOrNull(targetIdx) as? UnifiedSearchEntry.Video
+                    if (existing?.video?.videoId != entry.video.videoId) latest
+                    else {
+                        val updatedQueue = latest.queue.toMutableList().apply {
+                            set(targetIdx, UnifiedSearchEntry.Audio(gaplessTrack))
+                        }
+                        latest.copy(
+                            queue = updatedQueue,
+                            activePlaylistTracks = if (latest.activePlaylistTracks.size == updatedQueue.size) {
+                                latest.activePlaylistTracks.toMutableList().apply {
+                                    if (getOrNull(targetIdx) == existing) set(targetIdx, UnifiedSearchEntry.Audio(gaplessTrack))
+                                }
+                            } else latest.activePlaylistTracks
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     @OptIn(UnstableApi::class)
     fun playUnifiedQueue(
         entries: List<UnifiedSearchEntry>,
@@ -1822,61 +2621,180 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         playlistName: String = _uiState.value.activePlaylistName.ifBlank { "Now Playing" }
     ) {
         if (entries.isEmpty()) return
+        searchMixJob?.cancel()
+        searchMixGeneration++
         val safeIndex = startIndex.coerceIn(0, entries.lastIndex)
+        val stateNow = _uiState.value
+        val resolvedEntries = if (isHybridGaplessActive(stateNow)) {
+            entries.mapIndexed { i, e -> if (i == safeIndex) upgradeEntrySyncIfHybrid(e, stateNow) else e }
+        } else {
+            entries
+        }
         _uiState.update {
             it.copy(
-                queue = entries,
+                queue = resolvedEntries,
                 activePlaylistName = playlistName
             )
         }
         playUnifiedAt(safeIndex, playlistIdHint = playlistId, playlistNameHint = playlistName)
     }
 
+    private fun recordTasteEvent(entry: UnifiedSearchEntry, kind: ListenEventKind) {
+        val updated = OnDeviceTasteEngine.recordSignal(
+            snapshot = tasteSnapshot,
+            entry = entry,
+            kind = kind,
+            mode = _uiState.value.greetingSlot.mode,
+            nowMs = System.currentTimeMillis()
+        )
+        tasteSnapshot = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.saveTasteSnapshot(updated)
+        }
+    }
+
+    private fun beginTrackingEntry(entry: UnifiedSearchEntry, durationHintMs: Long = 0L) {
+        trackedEntry = entry
+        trackedStartWallMs = System.currentTimeMillis()
+        trackedLastPosMs = 0L
+        trackedAccumulatedListenMs = 0L
+        trackedDurationMs = durationHintMs
+    }
+
+    private fun flushOutgoingTrackedEntry(isNaturalEnd: Boolean) {
+        val prev = trackedEntry ?: return
+        trackedEntry = null
+        val elapsedWallMs = (System.currentTimeMillis() - trackedStartWallMs).coerceAtLeast(0L)
+        val effectivePlayedMs = if (trackedAccumulatedListenMs > 0L) {
+            trackedAccumulatedListenMs
+        } else {
+            minOf(elapsedWallMs, 15_000L)
+        }
+        val kind = OnDeviceTasteEngine.classifyDwellEvent(
+            playedMs = effectivePlayedMs,
+            durationMs = trackedDurationMs,
+            isNaturalEnd = isNaturalEnd
+        )
+        recordTasteEvent(prev, kind)
+        when (kind) {
+            ListenEventKind.COMPLETED -> {
+                consecutiveEarlySkips = 0
+                sessionSkippedArtists.clear()
+                if (prev is UnifiedSearchEntry.Video && !prev.video.isEmbedRestricted) {
+                    lastCompletedYouTubeId = prev.video.videoId
+                }
+            }
+            ListenEventKind.EARLY_SKIP -> {
+                consecutiveEarlySkips++
+                val (artistKey, _) = OnDeviceTasteEngine.extractArtistIdentity(prev)
+                if (artistKey != "unknown") sessionSkippedArtists.add(artistKey)
+                val state = _uiState.value
+                if (consecutiveEarlySkips >= 2 && state.queue.size > 2) {
+                    val adapted = OnDeviceTasteEngine.adaptQueueOnRepeatedSkip(
+                        queue = state.queue,
+                        currentIndex = state.currentQueueIndex,
+                        skippedArtistKeys = sessionSkippedArtists
+                    )
+                    if (adapted != state.queue) {
+                        _uiState.update { it.copy(queue = adapted) }
+                        if (!state.isMixedMediaQueue) {
+                            mediaController?.let { controller ->
+                                val curIdx = controller.currentMediaItemIndex
+                                if (curIdx >= 0 && curIdx + 1 < controller.mediaItemCount) {
+                                    val tailItems = adapted.drop(curIdx + 1)
+                                        .filterIsInstance<UnifiedSearchEntry.Audio>()
+                                        .map { toMediaItem(it.track, "queue", state.activePlaylistName.ifBlank { "Now Playing" }) }
+                                    if (tailItems.isNotEmpty()) {
+                                        controller.replaceMediaItems(curIdx + 1, controller.mediaItemCount, tailItems)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            else -> consecutiveEarlySkips = 0
+        }
+    }
+
     @OptIn(UnstableApi::class)
     fun playUnifiedAt(
         index: Int,
         playlistIdHint: String? = null,
-        playlistNameHint: String? = null
+        playlistNameHint: String? = null,
+        resetVideoToAudio: Boolean = true,
+        preservePositionMs: Long = 0L
     ) {
+        flushOutgoingTrackedEntry(isNaturalEnd = false)
         val state = _uiState.value
-        val target = state.queue.getOrNull(index) ?: return
+        val effectiveVideoEnabled = if (resetVideoToAudio) false else state.youtubeVideoEnabled
+        if (resetVideoToAudio && state.youtubeVideoEnabled) {
+            prefs.youtubeVideoEnabled = false
+        }
+        val effectiveState = state.copy(youtubeVideoEnabled = effectiveVideoEnabled)
+        val rawTarget = effectiveState.queue.getOrNull(index) ?: return
+        val target = upgradeEntrySyncIfHybrid(rawTarget, effectiveState)
+        val currentQueue = if (target != rawTarget) {
+            effectiveState.queue.toMutableList().apply { set(index, target) }
+        } else {
+            effectiveState.queue
+        }
+        if (target != rawTarget) {
+            _uiState.update { it.copy(queue = currentQueue, youtubeVideoEnabled = effectiveVideoEnabled) }
+        } else if (resetVideoToAudio && state.youtubeVideoEnabled) {
+            _uiState.update { it.copy(youtubeVideoEnabled = false) }
+        }
         val playlistId = playlistIdHint ?: cachedInitialSnapshot?.playlistId ?: "unified"
         val playlistName = playlistNameHint ?: state.activePlaylistName.ifBlank { "Now Playing" }
-        val isMixed = state.isMixedMediaQueue
+        val isMixed = currentQueue.any { it is UnifiedSearchEntry.Video }
+        if (isHybridGaplessActive(_uiState.value)) {
+            scheduleHybridPrematch(index)
+        }
 
         when (target) {
             is UnifiedSearchEntry.Video -> {
                 mediaController?.pause()
-                _progressState.update { it.copy(youtubePositionMs = 0L, youtubeDurationMs = 0L) }
+                val startPosMs = preservePositionMs.coerceAtLeast(0L)
+                _progressState.update { it.copy(youtubePositionMs = startPosMs, youtubeDurationMs = 0L) }
                 _uiState.update {
                     it.copy(
                         activePlaylistName = playlistName,
                         currentQueueIndex = index,
-                        isPlaying = false
+                        isPlaying = false,
+                        youtubeVideoEnabled = effectiveVideoEnabled,
+                        shouldPreCueShadow = false
                     )
                 }
                 if (target.video.isEmbedRestricted) {
-                    persistUnifiedSnapshot(playlistIdHint = playlistId, positionMsOverride = 0L)
+                    persistUnifiedSnapshot(playlistIdHint = playlistId, positionMsOverride = startPosMs)
                     openRestrictedVideoInBrowser(target.video)
                     return
                 }
+                beginTrackingEntry(target)
                 _uiState.update {
                     it.copy(
                         activeYouTubeVideo = target.video,
                         activeBrowserVideo = null,
-                        youtubeIsPlaying = true
+                        youtubeIsPlaying = true,
+                        youtubeVideoEnabled = effectiveVideoEnabled
                     )
                 }
-                lastPersistedUnifiedPosMs = 0L
-                persistUnifiedSnapshot(playlistIdHint = playlistId, positionMsOverride = 0L)
-                syncYouTubeForegroundService(video = target.video, playing = true)
+                lastPersistedUnifiedPosMs = startPosMs
+                persistUnifiedSnapshot(playlistIdHint = playlistId, positionMsOverride = startPosMs)
+                syncYouTubeForegroundService(video = target.video, playing = true, positionMs = startPosMs)
+                if (resetVideoToAudio) {
+                    _youtubeJsCommands.tryEmit("window.__lowkeySetAudioOnly && window.__lowkeySetAudioOnly(true);")
+                }
                 _youtubeJsCommands.tryEmit("window.__lowkeySetSkipSegments && window.__lowkeySetSkipSegments([]);")
                 lastSponsorLookupVideoId = null
                 fetchSponsorSegmentsAsync(target.video.videoId)
             }
             is UnifiedSearchEntry.Audio -> {
                 val track = target.track
-                _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('pause');")
+                _youtubeJsCommands.tryEmit(
+                    "window.__lowkeyControl && window.__lowkeyControl('pause'); " +
+                        "window.__lowkeySetAudioOnly && window.__lowkeySetAudioOnly(true);"
+                )
                 _browserJsCommands.tryEmit("window.__lowkeyBrowserControl && window.__lowkeyBrowserControl('pause');")
                 syncYouTubeForegroundService(video = null, playing = false)
                 _progressState.update { it.copy(audioPositionMs = 0L, youtubePositionMs = 0L, youtubeDurationMs = 0L) }
@@ -1887,12 +2805,15 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                         isPlaying = true,
                         activeYouTubeVideo = null,
                         activeBrowserVideo = null,
-                        youtubeIsPlaying = false
+                        youtubeIsPlaying = false,
+                        youtubeVideoEnabled = effectiveVideoEnabled,
+                        shouldPreCueShadow = false
                     )
                 }
                 persistUnifiedSnapshot(playlistIdHint = playlistId, positionMsOverride = 0L)
+                beginTrackingEntry(target)
 
-                val audioOnlyTracks = state.queue.filterIsInstance<UnifiedSearchEntry.Audio>().map { it.track }
+                val audioOnlyTracks = currentQueue.filterIsInstance<UnifiedSearchEntry.Audio>().map { it.track }
                 if (audioOnlyTracks.isNotEmpty()) {
                     val snapIdx = if (isMixed) {
                         audioOnlyTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
@@ -1913,9 +2834,10 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 }
 
                 runWithController { controller ->
-                    if (isMixed) {
+                    val activeRepeat = _uiState.value.repeatMode
+                    if (isMixed || activeRepeat == LowkeyRepeatMode.OFF) {
                         controller.shuffleModeEnabled = false
-                        controller.repeatMode = if (_uiState.value.repeatEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                        controller.repeatMode = activeRepeat.toMedia3()
                         controller.setMediaItems(listOf(toMediaItem(track, playlistId, playlistName)), 0, 0L)
                         controller.prepare()
                         controller.play()
@@ -1925,7 +2847,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                             controller.getMediaItemAt(0).mediaId == audioOnlyTracks.first().id &&
                             controller.getMediaItemAt(controller.mediaItemCount - 1).mediaId == audioOnlyTracks.last().id
                         controller.shuffleModeEnabled = _uiState.value.shuffleEnabled
-                        controller.repeatMode = if (_uiState.value.repeatEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                        controller.repeatMode = activeRepeat.toMedia3()
                         if (sameListLoaded && controller.playbackState != Player.STATE_IDLE) {
                             controller.seekToDefaultPosition(index)
                             controller.play()
@@ -1947,9 +2869,9 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         if (current !is UnifiedSearchEntry.Audio) return false
         val snap = cachedInitialSnapshot
         val playlistId = snap?.playlistId ?: "restored"
-        if (state.isMixedMediaQueue) {
+        if (state.isMixedMediaQueue || state.repeatMode == LowkeyRepeatMode.OFF) {
             controller.shuffleModeEnabled = false
-            controller.repeatMode = if (state.repeatEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            controller.repeatMode = state.repeatMode.toMedia3()
             controller.setMediaItems(listOf(toMediaItem(current.track, playlistId, state.activePlaylistName)), 0, _progressState.value.audioPositionMs)
             controller.prepare()
             return true
@@ -1958,6 +2880,8 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         if (audioTracks.isEmpty()) return false
         val mediaItems = audioTracks.map { toMediaItem(it, playlistId, state.activePlaylistName) }
         val idx = state.currentQueueIndex.coerceIn(0, mediaItems.lastIndex)
+        controller.shuffleModeEnabled = state.shuffleEnabled
+        controller.repeatMode = state.repeatMode.toMedia3()
         controller.setMediaItems(mediaItems, idx, _progressState.value.audioPositionMs)
         controller.prepare()
         return true
@@ -1983,7 +2907,8 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(queue = updated, statusMessage = "Added “$title” to queue") }
         persistUnifiedSnapshot()
         runWithController { controller ->
-            if (!hadMixed && entry is UnifiedSearchEntry.Audio) {
+            val activeRepeat = _uiState.value.repeatMode
+            if (!hadMixed && activeRepeat != LowkeyRepeatMode.OFF && entry is UnifiedSearchEntry.Audio) {
                 ensureControllerQueueLoaded(controller, _uiState.value)
                 val item = toMediaItem(entry.track, "queue", _uiState.value.activePlaylistName.ifBlank { "Queue" })
                 controller.addMediaItem(item)
@@ -1999,6 +2924,66 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
         }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val state = _uiState.value
+        val result = QueueOperations.moveItem(state.queue, state.currentQueueIndex, fromIndex, toIndex)
+        if (result.queue == state.queue && result.currentIndex == state.currentQueueIndex) return
+        if (!state.isMixedMediaQueue && state.repeatMode != LowkeyRepeatMode.OFF) {
+            mediaController?.let { controller ->
+                ensureControllerQueueLoaded(controller, state)
+                if (fromIndex in 0 until controller.mediaItemCount && toIndex in 0 until controller.mediaItemCount) {
+                    controller.moveMediaItem(fromIndex, toIndex)
+                }
+            }
+        }
+        val nextState = state.copy(queue = result.queue, currentQueueIndex = result.currentIndex)
+        _uiState.update { nextState }
+        persistUnifiedSnapshot(nextState)
+    }
+
+    fun removeQueueItem(index: Int) {
+        val state = _uiState.value
+        if (index !in state.queue.indices) return
+        if (state.queue.size <= 1) {
+            clearQueue()
+            return
+        }
+        val result = QueueOperations.removeItem(state.queue, state.currentQueueIndex, index)
+        if (result.removedActiveTrack) {
+            _uiState.update { it.copy(queue = result.queue, currentQueueIndex = result.currentIndex) }
+            if (result.currentIndex in result.queue.indices) {
+                playUnifiedAt(result.currentIndex)
+            }
+            return
+        }
+        // In REPEAT_MODE_OFF, ExoPlayer holds only the single active item so skipping/removing by queue index would stop playback.
+        if (!state.isMixedMediaQueue && state.repeatMode != LowkeyRepeatMode.OFF) {
+            mediaController?.let { controller ->
+                if (index in 0 until controller.mediaItemCount) {
+                    controller.removeMediaItem(index)
+                }
+            }
+        }
+        val nextState = state.copy(
+            queue = result.queue,
+            currentQueueIndex = result.currentIndex,
+            statusMessage = "Removed track from queue"
+        )
+        _uiState.update { nextState }
+        persistUnifiedSnapshot(nextState)
+    }
+
+    fun renameActiveQueue(rawName: String) {
+        val clean = rawName.trim().replace(Regex("\\s+"), " ").take(40)
+        if (clean.isBlank()) return
+        val nextState = _uiState.value.copy(
+            activePlaylistName = clean,
+            statusMessage = "Queue renamed to “$clean”"
+        )
+        _uiState.update { nextState }
+        persistUnifiedSnapshot(nextState)
     }
 
     fun togglePlayPause() {
@@ -2019,16 +3004,24 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 controller.pause()
             } else {
                 ensureControllerQueueLoaded(controller, _uiState.value)
+                if (controller.playbackState == Player.STATE_ENDED) {
+                    controller.seekTo(0L)
+                }
                 controller.play()
             }
         }
     }
 
-    fun skipNext() {
+    fun skipNext(isAutoAdvance: Boolean = false) {
+        flushOutgoingTrackedEntry(isNaturalEnd = isAutoAdvance)
         val state = _uiState.value
         val list = state.queue
         if (list.isEmpty()) return
-        if (!state.isMixedMediaQueue && state.activeYouTubeVideo == null && state.activeBrowserVideo == null) {
+        if (!state.isMixedMediaQueue &&
+            state.repeatMode != LowkeyRepeatMode.OFF &&
+            state.activeYouTubeVideo == null &&
+            state.activeBrowserVideo == null
+        ) {
             runWithController { controller ->
                 ensureControllerQueueLoaded(controller, _uiState.value)
                 controller.seekToNextMediaItem()
@@ -2048,7 +3041,11 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         val list = state.queue
         if (list.isEmpty()) return
-        if (!state.isMixedMediaQueue && state.activeYouTubeVideo == null && state.activeBrowserVideo == null) {
+        if (!state.isMixedMediaQueue &&
+            state.repeatMode != LowkeyRepeatMode.OFF &&
+            state.activeYouTubeVideo == null &&
+            state.activeBrowserVideo == null
+        ) {
             runWithController { controller ->
                 ensureControllerQueueLoaded(controller, _uiState.value)
                 controller.seekToPreviousMediaItem()
@@ -2060,6 +3057,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             seekTo(0L)
             return
         }
+        flushOutgoingTrackedEntry(isNaturalEnd = false)
         val prevIndex = if (state.currentQueueIndex > 0) state.currentQueueIndex - 1 else list.lastIndex
         playUnifiedAt(prevIndex)
     }
@@ -2086,8 +3084,58 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         mediaController?.volume = clamped
         _uiState.update { it.copy(volume = clamped) }
         if (_uiState.value.activeYouTubeVideo != null) {
-            _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('volume', $clamped);")
+            val mapped = LowkeyAudioEffects.mapVolumeToGain(clamped, _uiState.value.audioAntiDistortion)
+            _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('volume', $mapped);")
         }
+    }
+
+    private fun syncAudioSettingsToService() {
+        val state = _uiState.value
+        val args = bundleOf(
+            PlaybackService.EXTRA_AUDIO_PROFILE_ID to state.audioSoundProfile.id,
+            PlaybackService.EXTRA_AUDIO_ANTI_DISTORTION to state.audioAntiDistortion
+        )
+        mediaController?.sendCustomCommand(
+            SessionCommand(PlaybackService.CMD_SYNC_AUDIO_SETTINGS, Bundle.EMPTY),
+            args
+        )
+    }
+
+    fun setAudioSoundProfile(profile: AudioSoundProfile) {
+        prefs.audioSoundProfileId = profile.id
+        _uiState.update {
+            it.copy(
+                audioSoundProfile = profile,
+                statusMessage = "Sound profile: ${profile.label}"
+            )
+        }
+        syncAudioSettingsToService()
+    }
+
+    fun toggleAudioAntiDistortion(enabled: Boolean) {
+        prefs.audioAntiDistortion = enabled
+        _uiState.update {
+            it.copy(
+                audioAntiDistortion = enabled,
+                statusMessage = if (enabled) "Anti-distortion limiter ON" else "Anti-distortion limiter OFF"
+            )
+        }
+        syncAudioSettingsToService()
+        if (_uiState.value.activeYouTubeVideo != null) {
+            val mapped = LowkeyAudioEffects.mapVolumeToGain(_uiState.value.volume, enabled)
+            _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('volume', $mapped);")
+        }
+    }
+
+    fun toggleAudioDataSaver(enabled: Boolean) {
+        prefs.audioDataSaver = enabled
+        _uiState.update {
+            it.copy(
+                audioDataSaver = enabled,
+                statusMessage = if (enabled) "Data Saver ON (lower audio bitrate)" else "Full audio quality ON"
+            )
+        }
+        _youtubeJsCommands.tryEmit("window.__lowkeySetDataSaver && window.__lowkeySetDataSaver($enabled);")
     }
 
     fun toggleMute() {
@@ -2109,13 +3157,65 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         persistUnifiedSnapshot()
     }
 
+    private fun syncAudioControllerForRepeatChange(
+        controller: MediaController,
+        state: LowkeyUiState,
+        nextMode: LowkeyRepeatMode
+    ) {
+        if (state.activeYouTubeVideo != null || state.activeBrowserVideo != null) {
+            controller.repeatMode = nextMode.toMedia3()
+            return
+        }
+        if (state.isMixedMediaQueue) {
+            controller.shuffleModeEnabled = false
+            controller.repeatMode = nextMode.toMedia3()
+            return
+        }
+        val audioTracks = state.queue.filterIsInstance<UnifiedSearchEntry.Audio>().map { it.track }
+        if (audioTracks.isEmpty() || controller.mediaItemCount == 0) {
+            controller.repeatMode = nextMode.toMedia3()
+            return
+        }
+        val playlistId = cachedInitialSnapshot?.playlistId ?: cachedUnifiedSnapshot?.playlistId ?: "unified"
+        val playlistName = state.activePlaylistName.ifBlank { "Now Playing" }
+        if (nextMode == LowkeyRepeatMode.OFF) {
+            val cur = controller.currentMediaItemIndex.coerceIn(0, controller.mediaItemCount - 1)
+            if (cur + 1 < controller.mediaItemCount) {
+                controller.removeMediaItems(cur + 1, controller.mediaItemCount)
+            }
+            if (cur > 0) {
+                controller.removeMediaItems(0, cur)
+            }
+            controller.shuffleModeEnabled = false
+            controller.repeatMode = Player.REPEAT_MODE_OFF
+            return
+        }
+        if (controller.mediaItemCount == 1 && audioTracks.size > 1) {
+            val targetIdx = state.currentQueueIndex.coerceIn(0, audioTracks.lastIndex)
+            val before = audioTracks.take(targetIdx).map { toMediaItem(it, playlistId, playlistName) }
+            val after = audioTracks.drop(targetIdx + 1).map { toMediaItem(it, playlistId, playlistName) }
+            if (after.isNotEmpty()) controller.addMediaItems(1, after)
+            if (before.isNotEmpty()) controller.addMediaItems(0, before)
+        }
+        controller.shuffleModeEnabled = state.shuffleEnabled
+        controller.repeatMode = nextMode.toMedia3()
+    }
+
     fun toggleRepeat() {
-        val next = !_uiState.value.repeatEnabled
-        mediaController?.repeatMode = if (next) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        val prevState = _uiState.value
+        val next = prevState.repeatMode.next()
+        mediaController?.let { controller ->
+            syncAudioControllerForRepeatChange(controller, prevState, next)
+        }
+        val msg = when (next) {
+            LowkeyRepeatMode.ALL -> "Repeat Playlist — repeats whole playlist"
+            LowkeyRepeatMode.ONE -> "Repeat One — repeats current song"
+            LowkeyRepeatMode.OFF -> "Repeat Off — stops after current song"
+        }
         _uiState.update {
             it.copy(
-                repeatEnabled = next,
-                statusMessage = if (next) "Repeat ON" else "Repeat OFF"
+                repeatMode = next,
+                statusMessage = msg
             )
         }
         persistUnifiedSnapshot()
@@ -2138,7 +3238,10 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             result.onSuccess { cached ->
                 val current = _uiState.value.offlineTracks.filterNot { it.id == cached.id }
                 val updated = listOf(cached) + current
-                prefs.saveOfflineTracks(updated)
+                withContext(Dispatchers.IO) {
+                    prefs.saveOfflineTracks(updated)
+                }
+                recordTasteEvent(UnifiedSearchEntry.Audio(cached), ListenEventKind.SAVED)
                 _uiState.update {
                     it.copy(
                         offlineTracks = updated,
@@ -2157,22 +3260,411 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /**
+     * Plays a single clicked search result immediately without adding homogeneous search
+     * duplicates to the queue, then asynchronously builds a diverse radio/album/artist mix
+     * using Lowkey's playlist creation pipeline.
+     */
+    @OptIn(UnstableApi::class)
+    fun playSearchResultWithMix(
+        entry: UnifiedSearchEntry,
+        searchQuery: String = _uiState.value.searchQuery
+    ) {
+        if (entry is UnifiedSearchEntry.Video && entry.video.isEmbedRestricted) {
+            openRestrictedVideoInBrowser(entry.video)
+            return
+        }
+        val rawTitle = OnDeviceTasteEngine.entryTitle(entry)
+        val seedLabel = OnDeviceTasteEngine.cleanDisplaySongName(rawTitle, searchQuery)
+        val playlistName = "Mix · $seedLabel"
+        val tempPlaylistId = "search-mix-${searchMixGeneration + 1}"
+        playUnifiedQueue(
+            entries = listOf(entry),
+            startIndex = 0,
+            playlistId = tempPlaylistId,
+            playlistName = playlistName
+        )
+        val gen = searchMixGeneration
+        val playlistId = "search-mix-$gen"
+        _uiState.update { it.copy(statusMessage = "Playing “$seedLabel” — building mix…") }
+
+        val snapshot = _uiState.value
+        val enabled = snapshot.enabledPlatformIds
+        if (enabled.isEmpty() && snapshot.selectedSearchPlatform != "local") return
+
+        searchMixJob = viewModelScope.launch {
+            val tail = runCatching {
+                buildSearchMixTailForEntry(
+                    entry = entry,
+                    searchQuery = searchQuery,
+                    snapshot = snapshot
+                )
+            }.getOrDefault(emptyList())
+            if (gen != searchMixGeneration) return@launch
+            appendTailToActiveQueue(
+                tail = tail,
+                expectedGen = gen,
+                playlistId = playlistId,
+                seedTitle = rawTitle,
+                seedLabel = seedLabel,
+                searchQuery = searchQuery
+            )
+        }
+    }
+
+    private suspend fun buildSearchMixTailForEntry(
+        entry: UnifiedSearchEntry,
+        searchQuery: String,
+        snapshot: LowkeyUiState
+    ): List<UnifiedSearchEntry> = withContext(Dispatchers.IO) {
+        val enabled = snapshot.enabledPlatformIds
+        val youtubeEnabled = SearchPlatformId.YOUTUBE.id in enabled
+        val storeCode = snapshot.selectedLocation.storeCode
+        val rawTitle = OnDeviceTasteEngine.entryTitle(entry)
+        val clickedArtistOrChannel = when (entry) {
+            is UnifiedSearchEntry.Video -> entry.video.channelTitle
+            is UnifiedSearchEntry.Audio -> entry.track.artist
+        }
+        val albumHint = (entry as? UnifiedSearchEntry.Audio)?.track?.album.orEmpty()
+
+        // Non-music audio modes (Podcasts / Live Radio) mix within their own format instead of songs.
+        if (entry is UnifiedSearchEntry.Audio) {
+            val pid = entry.track.providerId.lowercase()
+            if (pid == "podcasts") {
+                // Open Podcasts platform is hidden and disabled.
+                return@withContext emptyList()
+            }
+            if (entry.track.isLive || pid == "radio") {
+                val related = runCatching {
+                    repo.searchSpotubeTracks(
+                        query = searchQuery.ifBlank { entry.track.artist.ifBlank { rawTitle } },
+                        storeCode = storeCode,
+                        limit = 8,
+                        enabledPlatforms = setOf("radio"),
+                        includePreviews = false
+                    )
+                }.getOrDefault(emptyList())
+                return@withContext related
+                    .filter { it.id != entry.track.id }
+                    .distinctBy { it.id }
+                    .take(8)
+                    .map { UnifiedSearchEntry.Audio(it) }
+            }
+        }
+
+        val audioMixPlatforms = enabled
+            .filterNot { it == SearchPlatformId.YOUTUBE.id || it == "radio" || it == "podcasts" }
+            .toSet()
+
+        val spokenArchiveRegex = Regex(
+            "\\b(srimad|bhagavatam|swami|sermon|lecture|episodio|episode|chapter|audiobook|prayers?|oraciones|discourse)\\b",
+            RegexOption.IGNORE_CASE
+        )
+
+        val seedInfoDeferred = async {
+            repo.resolveSongSeedInfo(
+                title = rawTitle,
+                artistOrChannel = clickedArtistOrChannel,
+                albumHint = albumHint,
+                storeCode = storeCode
+            )
+        }
+        val ytSeedResolveDeferred = async {
+            when {
+                entry is UnifiedSearchEntry.Video -> entry.video.videoId
+                youtubeEnabled -> {
+                    val songHead = OnDeviceTasteEngine.cleanDisplaySongName(rawTitle, searchQuery)
+                    val albumPart = OnDeviceTasteEngine.cleanMovieOrAlbumName(albumHint, songHead)
+                        .ifBlank { OnDeviceTasteEngine.extractAlbumOrMovieFromTitle(rawTitle, songHead) }
+                    val artistPart = clickedArtistOrChannel
+                        .replace(Regex("[^\\p{L}\\p{M}\\p{N}\\s]"), " ")
+                        .split(Regex("\\s+"))
+                        .filter { it.isNotBlank() }
+                        .take(3)
+                        .joinToString(" ")
+                    val lookupQ = listOf(songHead, albumPart, artistPart)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
+                    runCatching {
+                        val candidates = repo.searchYouTubeEmbeddable(
+                            serverBaseUrl = snapshot.serverBaseUrl,
+                            query = lookupQ,
+                            limit = 6,
+                            embeddableOnly = snapshot.restrictionFreeOnly,
+                            usePcServer = snapshot.usePcServer,
+                            singleTracksOnly = true
+                        ).filter { !it.isEmbedRestricted }
+                        val exact = candidates.firstOrNull {
+                            OnDeviceTasteEngine.isSameSongVariant(rawTitle, it.title, clickedArtistOrChannel, searchQuery)
+                        }
+                        (exact ?: candidates.firstOrNull())?.videoId
+                    }.getOrNull()
+                }
+                else -> null
+            }
+        }
+
+        val seedInfo: SongSeedInfo = seedInfoDeferred.await()
+        val ytSeedVideoId = ytSeedResolveDeferred.await()
+        val fullOnlyPlatforms = if (youtubeEnabled) {
+            audioMixPlatforms.filterNot { it == "catalog" || it == "archive" }.toSet()
+        } else {
+            audioMixPlatforms.filterNot { it == "catalog" }.toSet()
+        }
+
+        val tasteMix = SearchTasteCatalog.buildSearchRecommendationMix(
+            recentSearches = listOf(searchQuery, seedInfo.songCore, seedInfo.artist, seedInfo.albumOrMovie)
+                .filter { it.isNotBlank() },
+            region = snapshot.selectedLocation
+        )
+        val genreSeedQuery = tasteMix?.seedQueries?.drop(1)?.firstOrNull()
+            ?: tasteMix?.query
+            ?: listOfNotNull(
+                seedInfo.artist.takeIf { it.isNotBlank() },
+                snapshot.selectedLocation.styles.firstOrNull(),
+                "hit songs"
+            ).joinToString(" ")
+
+        kotlinx.coroutines.coroutineScope {
+            val sameAlbumYtJob = async {
+                if (youtubeEnabled && seedInfo.albumOrMovie.isNotBlank()) {
+                    runCatching {
+                        repo.searchYouTubeEmbeddable(
+                            serverBaseUrl = snapshot.serverBaseUrl,
+                            query = "${seedInfo.albumOrMovie} songs",
+                            limit = 6,
+                            embeddableOnly = snapshot.restrictionFreeOnly,
+                            usePcServer = snapshot.usePcServer,
+                            singleTracksOnly = true
+                        )
+                    }.getOrDefault(emptyList())
+                } else emptyList()
+            }
+
+            val radioYtJob = async {
+                if (youtubeEnabled && !ytSeedVideoId.isNullOrBlank()) {
+                    runCatching {
+                        repo.fetchYouTubeRadioCandidates(
+                            seedVideoId = ytSeedVideoId,
+                            limit = 10,
+                            embeddableOnly = snapshot.restrictionFreeOnly,
+                            singleTracksOnly = true,
+                            regionCode = storeCode.ifBlank { "US" }
+                        )
+                    }.getOrDefault(emptyList())
+                } else emptyList()
+            }
+
+            val genreYtJob = async {
+                if (youtubeEnabled && genreSeedQuery.isNotBlank()) {
+                    runCatching {
+                        repo.searchYouTubeEmbeddable(
+                            serverBaseUrl = snapshot.serverBaseUrl,
+                            query = genreSeedQuery,
+                            limit = 6,
+                            embeddableOnly = snapshot.restrictionFreeOnly,
+                            usePcServer = snapshot.usePcServer,
+                            singleTracksOnly = true
+                        )
+                    }.getOrDefault(emptyList())
+                } else emptyList()
+            }
+
+            val openAudioMixJob = async {
+                val mixQuery = listOf(seedInfo.albumOrMovie, seedInfo.artist)
+                    .firstOrNull { it.isNotBlank() }
+                    ?: genreSeedQuery
+                val rawFull = if (fullOnlyPlatforms.isNotEmpty() && (entry is UnifiedSearchEntry.Audio || !youtubeEnabled)) {
+                    runCatching {
+                        repo.searchSpotubeTracks(
+                            query = mixQuery,
+                            storeCode = storeCode,
+                            limit = 8,
+                            enabledPlatforms = fullOnlyPlatforms,
+                            includePreviews = false
+                        )
+                    }.getOrDefault(emptyList())
+                } else emptyList()
+                val localPool = if (entry is UnifiedSearchEntry.Audio && entry.track.providerId.equals("local", ignoreCase = true)) {
+                    snapshot.localTracks.filter { it.id != entry.track.id }.take(8)
+                } else emptyList()
+                (localPool + rawFull)
+                    .filter {
+                        !it.isLive &&
+                            !it.isPreviewOnly &&
+                            !it.providerId.equals("catalog", ignoreCase = true) &&
+                            !it.providerId.equals("podcasts", ignoreCase = true) &&
+                            !(it.providerId.equals("archive", ignoreCase = true) && spokenArchiveRegex.containsMatchIn(it.title))
+                    }
+            }
+
+            val sameAlbumYt = sameAlbumYtJob.await()
+            val radioYt = radioYtJob.await()
+            val genreYt = genreYtJob.await()
+            val openTracks = openAudioMixJob.await()
+
+            fun toCleanVideoEntries(list: List<YouTubeItem>): List<UnifiedSearchEntry> = list
+                .filter {
+                    (!snapshot.restrictionFreeOnly || !it.isEmbedRestricted) &&
+                        repo.isSingleMusicTrackVideo(it)
+                }
+                .map { UnifiedSearchEntry.Video(it) }
+
+            val sameAlbumYtEntries = toCleanVideoEntries(sameAlbumYt)
+            val radioYtEntries = toCleanVideoEntries(radioYt)
+            val genreYtEntries = toCleanVideoEntries(genreYt)
+            val wave1Count = (sameAlbumYtEntries + radioYtEntries + genreYtEntries)
+                .distinctBy { OnDeviceTasteEngine.entryTrackId(it) }
+                .count { !OnDeviceTasteEngine.isSameSongVariant(rawTitle, OnDeviceTasteEngine.entryTitle(it), seedInfo.artist, searchQuery) } +
+                openTracks.count { !OnDeviceTasteEngine.isSameSongVariant(rawTitle, it.title, seedInfo.artist, searchQuery) }
+
+            // Wave 2 discovery: run related-artist lookups only if Wave 1 didn't supply enough diverse tracks.
+            val artistPairs = if ((wave1Count < 9 || radioYtEntries.isEmpty()) && seedInfo.artist.isNotBlank()) {
+                val relatedNames = runCatching {
+                    repo.fetchRelatedArtistNames(seedInfo.artist, limit = 3)
+                }.getOrDefault(emptyList())
+                val artistQueries = (relatedNames.take(2) + listOf(seedInfo.artist))
+                    .distinctBy { it.lowercase() }
+                    .take(2)
+                artistQueries.map { artist ->
+                    async {
+                        val yt = if (youtubeEnabled) {
+                            runCatching {
+                                repo.searchYouTubeEmbeddable(
+                                    serverBaseUrl = snapshot.serverBaseUrl,
+                                    query = "$artist hit songs",
+                                    limit = 5,
+                                    embeddableOnly = snapshot.restrictionFreeOnly,
+                                    usePcServer = snapshot.usePcServer,
+                                    singleTracksOnly = true
+                                )
+                            }.getOrDefault(emptyList())
+                        } else emptyList()
+                        val open = if (fullOnlyPlatforms.isNotEmpty() && (entry is UnifiedSearchEntry.Audio || !youtubeEnabled)) {
+                            runCatching {
+                                repo.searchSpotubeTracks(
+                                    query = artist,
+                                    storeCode = storeCode,
+                                    limit = 4,
+                                    enabledPlatforms = fullOnlyPlatforms,
+                                    includePreviews = false
+                                )
+                            }.getOrDefault(emptyList())
+                        } else emptyList()
+                        yt to open
+                    }
+                }.map { it.await() }
+            } else emptyList()
+
+            val relatedYtEntries = toCleanVideoEntries(artistPairs.flatMap { it.first })
+            val relatedOpenEntries = artistPairs.flatMap { it.second }
+                .filter { !it.isPreviewOnly && !it.isLive }
+                .map { UnifiedSearchEntry.Audio(it) }
+            val sameAlbumOpenEntries = if (!youtubeEnabled && seedInfo.albumOrMovie.isNotBlank()) {
+                openTracks
+                    .filter { it.album.contains(seedInfo.albumOrMovie, ignoreCase = true) }
+                    .map { UnifiedSearchEntry.Audio(it) }
+            } else emptyList()
+
+            OnDeviceTasteEngine.composeSearchMixQueueTail(
+                clickedEntry = entry,
+                snapshot = tasteSnapshot,
+                seedTitle = rawTitle,
+                seedArtist = seedInfo.artist,
+                searchQuery = searchQuery,
+                sameAlbumEntries = sameAlbumYtEntries + sameAlbumOpenEntries,
+                radioEntries = radioYtEntries,
+                relatedArtistEntries = relatedYtEntries + relatedOpenEntries,
+                genreMoodEntries = genreYtEntries,
+                openAudioEntries = openTracks.map { UnifiedSearchEntry.Audio(it) },
+                preferOpenAudioGapless = isHybridGaplessActive(snapshot),
+                mode = snapshot.greetingSlot.mode,
+                targetTailSize = 15
+            )
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun appendTailToActiveQueue(
+        tail: List<UnifiedSearchEntry>,
+        expectedGen: Long,
+        playlistId: String,
+        seedTitle: String,
+        seedLabel: String,
+        searchQuery: String
+    ) {
+        if (expectedGen != searchMixGeneration) return
+        val cur = _uiState.value
+        if (cur.queue.isEmpty()) return
+
+        val existingIds = cur.queue.map { OnDeviceTasteEngine.entryTrackId(it) }.toMutableSet()
+        val existingTitles = cur.queue
+            .map { OnDeviceTasteEngine.normalizeSongTitle(OnDeviceTasteEngine.entryTitle(it)) }
+            .filter { it.length >= 4 }
+            .toMutableSet()
+        val filteredTail = tail.filter { cand ->
+            val id = OnDeviceTasteEngine.entryTrackId(cand)
+            if (!existingIds.add(id)) return@filter false
+            val candTitle = OnDeviceTasteEngine.entryTitle(cand)
+            if (OnDeviceTasteEngine.isSameSongVariant(seedTitle, candTitle, searchQuery = searchQuery)) {
+                return@filter false
+            }
+            val norm = OnDeviceTasteEngine.normalizeSongTitle(candTitle)
+            if (norm.length >= 4 && !existingTitles.add(norm)) return@filter false
+            true
+        }
+
+        if (filteredTail.isEmpty()) {
+            _uiState.update { it.copy(statusMessage = "Playing “$seedLabel”") }
+            return
+        }
+
+        val wasMixed = cur.isMixedMediaQueue
+        val mergedQueue = cur.queue + filteredTail
+        val nextState = cur.copy(
+            queue = mergedQueue,
+            statusMessage = "Mixed queue ready · ${mergedQueue.size} songs"
+        )
+        val nowMixed = nextState.isMixedMediaQueue
+        _uiState.update { nextState }
+        persistUnifiedSnapshot(nextState, playlistIdHint = playlistId)
+
+        if (nextState.activeYouTubeVideo == null && nextState.activeBrowserVideo == null) {
+            runWithController { controller ->
+                if (!nowMixed && nextState.repeatMode != LowkeyRepeatMode.OFF) {
+                    ensureControllerQueueLoaded(controller, nextState)
+                    val newItems = filteredTail
+                        .filterIsInstance<UnifiedSearchEntry.Audio>()
+                        .map { toMediaItem(it.track, playlistId, nextState.activePlaylistName) }
+                    if (newItems.isNotEmpty()) {
+                        controller.addMediaItems(newItems)
+                        if (controller.playbackState == Player.STATE_IDLE) {
+                            controller.prepare()
+                        }
+                    }
+                } else if (!wasMixed && nowMixed) {
+                    val curIdx = controller.currentMediaItemIndex
+                    if (curIdx >= 0 && curIdx + 1 < controller.mediaItemCount) {
+                        controller.removeMediaItems(curIdx + 1, controller.mediaItemCount)
+                    }
+                }
+            }
+        }
+        if (isHybridGaplessActive(nextState)) {
+            scheduleHybridPrematch(nextState.currentQueueIndex)
+        }
+    }
+
     fun openYouTubeForeground(video: YouTubeItem) {
         val state = _uiState.value
-        val sourceEntries = state.unifiedSearchResults.ifEmpty { listOf(UnifiedSearchEntry.Video(video)) }
-        val entries = if (sourceEntries.any { it is UnifiedSearchEntry.Video && it.video.videoId == video.videoId }) {
-            sourceEntries
-        } else {
-            listOf(UnifiedSearchEntry.Video(video)) + sourceEntries
+        val existingIdx = state.queue.indexOfFirst {
+            it is UnifiedSearchEntry.Video && it.video.videoId == video.videoId
         }
-        val idx = entries.indexOfFirst { it is UnifiedSearchEntry.Video && it.video.videoId == video.videoId }.coerceAtLeast(0)
-        val queueTitle = if (state.searchQuery.isNotBlank()) "Search: ${state.searchQuery}" else "Now Playing"
-        playUnifiedQueue(
-            entries = entries,
-            startIndex = idx,
-            playlistId = if (state.searchQuery.isNotBlank()) "search-${state.searchQuery}" else "youtube",
-            playlistName = queueTitle
-        )
+        if (existingIdx >= 0) {
+            playUnifiedAt(existingIdx)
+        } else {
+            playSearchResultWithMix(UnifiedSearchEntry.Video(video), state.searchQuery)
+        }
     }
 
     fun openRestrictedVideoInBrowser(video: YouTubeItem) {
@@ -2216,21 +3708,11 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             val updatedYt = state.youtubeSearchResults.map {
                 if (it.videoId == current.videoId) restricted else it
             }
-            val updatedQueue = if (isMultiTrackPlaylist && nextPlayableIndex >= 0) {
-                state.queue.map { entry ->
-                    if (entry is UnifiedSearchEntry.Video && entry.video.videoId == current.videoId) {
-                        UnifiedSearchEntry.Video(restricted)
-                    } else {
-                        entry
-                    }
-                }
-            } else {
-                state.queue.map { entry ->
-                    if (entry is UnifiedSearchEntry.Video && entry.video.videoId == current.videoId) {
-                        UnifiedSearchEntry.Video(restricted)
-                    } else {
-                        entry
-                    }
+            val updatedQueue = state.queue.map { entry ->
+                if (entry is UnifiedSearchEntry.Video && entry.video.videoId == current.videoId) {
+                    UnifiedSearchEntry.Video(restricted)
+                } else {
+                    entry
                 }
             }
             state.copy(
@@ -2292,13 +3774,31 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 youtubeVideoEnabled = next,
                 statusMessage = if (next) {
-                    "Video ON — playing live YouTube video"
+                    "Video ON — upgrading stream to HD"
                 } else {
                     "Video OFF — thumbnail & audio-saver mode"
                 }
             )
         }
         _youtubeJsCommands.tryEmit("window.__lowkeySetAudioOnly && window.__lowkeySetAudioOnly(${!next});")
+        val stateNow = _uiState.value
+        if (next) {
+            val idx = stateNow.currentQueueIndex
+            val curTrack = (stateNow.queue.getOrNull(idx) as? UnifiedSearchEntry.Audio)?.track
+            val origVideo = curTrack?.let { hybridVideoOrigins[it.id] }
+            if (origVideo != null && idx in stateNow.queue.indices) {
+                val resumeMs = _progressState.value.audioPositionMs.coerceAtLeast(0L)
+                val updatedQueue = stateNow.queue.toMutableList().apply { set(idx, UnifiedSearchEntry.Video(origVideo)) }
+                _uiState.update { it.copy(queue = updatedQueue) }
+                playUnifiedAt(
+                    index = idx,
+                    resetVideoToAudio = false,
+                    preservePositionMs = resumeMs
+                )
+            }
+        } else if (stateNow.preferOpenAudioGapless) {
+            scheduleHybridPrematch(stateNow.currentQueueIndex)
+        }
     }
 
     fun onYouTubeProgress(positionMs: Long, durationMs: Long, isPlaying: Boolean) {
@@ -2306,6 +3806,14 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         val currentVideo = cur.activeYouTubeVideo ?: return
         val clampedPos = positionMs.coerceAtLeast(0L)
         val clampedDur = durationMs.coerceAtLeast(0L)
+        if (isPlaying) {
+            val delta = clampedPos - trackedLastPosMs
+            if (delta in 1L..2_500L) {
+                trackedAccumulatedListenMs += delta
+            }
+            trackedLastPosMs = clampedPos
+        }
+        if (clampedDur > 0L) trackedDurationMs = clampedDur
         val curProg = _progressState.value
         if (
             curProg.youtubeDurationMs != clampedDur ||
@@ -2313,10 +3821,11 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         ) {
             _progressState.update { it.copy(youtubePositionMs = clampedPos, youtubeDurationMs = clampedDur) }
         }
-        if (cur.youtubeIsPlaying != isPlaying) {
+        val nearEnd = cur.repeatMode == LowkeyRepeatMode.ALL && clampedDur > 20_000L && clampedPos >= (clampedDur - 8_000L)
+        if (cur.youtubeIsPlaying != isPlaying || cur.shouldPreCueShadow != nearEnd) {
             _uiState.update {
-                if (it.activeYouTubeVideo == null) it
-                else it.copy(youtubeIsPlaying = isPlaying)
+                if (it.activeYouTubeVideo?.videoId != currentVideo.videoId) it
+                else it.copy(youtubeIsPlaying = isPlaying, shouldPreCueShadow = nearEnd)
             }
         }
         if (lastPersistedUnifiedPosMs < 0L || kotlin.math.abs(clampedPos - lastPersistedUnifiedPosMs) >= 5_000L) {
@@ -2336,14 +3845,35 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onYouTubeEnded() {
         val state = _uiState.value
-        if (state.activeYouTubeVideo == null) return
-        if (state.repeatEnabled) {
-            _progressState.update { it.copy(youtubePositionMs = 0L) }
-            _uiState.update { it.copy(youtubeIsPlaying = true) }
-            _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('seek', 0); window.__lowkeyControl('play');")
-            return
+        val activeVideo = state.activeYouTubeVideo ?: return
+        when (state.repeatMode) {
+            LowkeyRepeatMode.ONE -> {
+                state.currentEntry?.let { recordTasteEvent(it, ListenEventKind.REPLAYED) }
+                _progressState.update { it.copy(youtubePositionMs = 0L) }
+                _uiState.update { it.copy(youtubeIsPlaying = true) }
+                _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('seek', 0); window.__lowkeyControl('play');")
+            }
+            LowkeyRepeatMode.ALL -> {
+                skipNext(isAutoAdvance = true)
+            }
+            LowkeyRepeatMode.OFF -> {
+                flushOutgoingTrackedEntry(isNaturalEnd = true)
+                _progressState.update { it.copy(youtubePositionMs = 0L) }
+                _uiState.update {
+                    it.copy(
+                        youtubeIsPlaying = false,
+                        shouldPreCueShadow = false,
+                        statusMessage = "Playback finished"
+                    )
+                }
+                _youtubeJsCommands.tryEmit(
+                    "window.__lowkeyControl && window.__lowkeyControl('pause'); " +
+                        "window.__lowkeyControl && window.__lowkeyControl('seek', 0);"
+                )
+                syncYouTubeForegroundService(video = activeVideo, playing = false, positionMs = 0L)
+                persistUnifiedSnapshot(positionMsOverride = 0L)
+            }
         }
-        skipNext()
     }
 
     fun closeYouTubeForeground() {
@@ -2461,8 +3991,46 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         }.getOrDefault("1.2.0" to 4)
     }
 
+    fun toggleAutoUpdateReminders(enabled: Boolean) {
+        prefs.autoUpdateRemindersEnabled = enabled
+        _uiState.update {
+            it.copy(
+                autoUpdateRemindersEnabled = enabled,
+                showUpdateReminderDialog = if (!enabled) false else it.showUpdateReminderDialog,
+                statusMessage = if (enabled) "Automatic update reminders enabled" else "Automatic update reminders paused"
+            )
+        }
+    }
+
+    fun dismissUpdateReminder() {
+        val key = _uiState.value.githubUpdateInfo?.let { GitHubUpdateChecker.updateIdentityKey(it) }.orEmpty()
+        if (key.isNotBlank()) {
+            prefs.dismissedUpdateVersionKey = key
+        }
+        _uiState.update { it.copy(showUpdateReminderDialog = false) }
+    }
+
+    fun checkGitHubUpdatesIfStale(minIntervalMs: Long = 15 * 60_000L) {
+        if (_uiState.value.checkingForUpdate) return
+        val now = System.currentTimeMillis()
+        if (lastUpdateCheckAttemptMs > 0L && (now - lastUpdateCheckAttemptMs) < minIntervalMs) return
+        checkGitHubUpdates(userInitiated = false)
+    }
+
+    private fun startAutoUpdateReminderTicker() {
+        viewModelScope.launch {
+            while (true) {
+                delay(30 * 60_000L)
+                if (_uiState.value.autoUpdateRemindersEnabled) {
+                    checkGitHubUpdatesIfStale(minIntervalMs = 25 * 60_000L)
+                }
+            }
+        }
+    }
+
     fun checkGitHubUpdates(userInitiated: Boolean = true) {
         if (_uiState.value.checkingForUpdate) return
+        lastUpdateCheckAttemptMs = System.currentTimeMillis()
         val versionName = _uiState.value.appVersionName
         val versionCode = _uiState.value.appVersionCode
         viewModelScope.launch {
@@ -2480,6 +4048,11 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 )
             }
             result.onSuccess { info ->
+                val shouldPrompt = GitHubUpdateChecker.shouldPromptAutomaticReminder(
+                    info = info,
+                    dismissedVersionKey = prefs.dismissedUpdateVersionKey,
+                    autoRemindersEnabled = _uiState.value.autoUpdateRemindersEnabled
+                )
                 _uiState.update { cur ->
                     val status = when {
                         !userInitiated -> cur.statusMessage
@@ -2494,6 +4067,13 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                         checkingForUpdate = false,
                         githubUpdateInfo = info,
                         githubUpdateError = null,
+                        showUpdateReminderDialog = if (!info.updateAvailable) {
+                            false
+                        } else if (!userInitiated && shouldPrompt) {
+                            true
+                        } else {
+                            cur.showUpdateReminderDialog
+                        },
                         statusMessage = status
                     )
                 }
@@ -2577,6 +4157,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update {
                     it.copy(
                         needsInstallPermission = false,
+                        showUpdateReminderDialog = false,
                         statusMessage = "Installer opened for ${apkFile.name}"
                     )
                 }
@@ -2659,21 +4240,19 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
-        val curState = _uiState.value
-        if (curState.queue.isNotEmpty()) {
-            val idx = curState.currentQueueIndex.coerceIn(0, curState.queue.lastIndex)
-            val posMs = curState.unifiedPositionMs.coerceAtLeast(0L)
-            prefs.saveUnifiedPlaybackSnapshot(
-                UnifiedPlaybackSnapshot(
-                    playlistId = cachedUnifiedSnapshot?.playlistId ?: cachedInitialSnapshot?.playlistId ?: "unified",
-                    playlistName = curState.activePlaylistName.ifBlank { "Now Playing" },
-                    entries = curState.queue.take(50),
-                    currentIndex = idx.coerceIn(0, minOf(curState.queue.size, 50) - 1),
-                    positionMs = posMs,
-                    shuffleEnabled = curState.shuffleEnabled,
-                    repeatEnabled = curState.repeatEnabled
-                )
-            )
+        val snap = buildUnifiedSnapshot(_uiState.value)
+        if (snap != null) {
+            val prev = cachedUnifiedSnapshot
+            val needsSave = prev == null ||
+                prev.playlistName != snap.playlistName ||
+                prev.currentIndex != snap.currentIndex ||
+                prev.shuffleEnabled != snap.shuffleEnabled ||
+                prev.repeatMode != snap.repeatMode ||
+                prev.entries.size != snap.entries.size ||
+                kotlin.math.abs(prev.positionMs - snap.positionMs) >= 1_000L
+            if (needsSave) {
+                prefs.saveUnifiedPlaybackSnapshot(snap)
+            }
         }
         syncYouTubeForegroundService(video = null, playing = false)
         runCatching { getApplication<Application>().unregisterReceiver(phoneTimeReceiver) }

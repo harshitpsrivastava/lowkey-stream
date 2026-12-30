@@ -1,6 +1,7 @@
 package com.lowkey.music.playback
 
 import android.content.Context
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -39,9 +40,22 @@ object MediaCacheProvider {
 
         val upstreamFactory = DefaultDataSource.Factory(appContext, httpFactory)
 
-        return CacheDataSource.Factory()
-            .setCache(getCache(appContext))
-            .setUpstreamDataSourceFactory(upstreamFactory)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        // Defer SimpleCache SQLite/directory initialization off Main Thread to prevent service ANRs.
+        return DataSource.Factory {
+            val readyCache = if (Looper.myLooper() == Looper.getMainLooper()) {
+                cache
+            } else {
+                getCache(appContext)
+            }
+            if (readyCache != null) {
+                CacheDataSource.Factory()
+                    .setCache(readyCache)
+                    .setUpstreamDataSourceFactory(upstreamFactory)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                    .createDataSource()
+            } else {
+                upstreamFactory.createDataSource()
+            }
+        }
     }
 }

@@ -294,6 +294,61 @@ export function parseDurationTextSeconds(value) {
  * Filters out 30-40 minute mixes, jukeboxes, full albums, and short clips so
  * playlists stay populated with individual songs (~45s to 10 minutes).
  */
+const YT_SHORTS_CLIP_RE = /(?:#shorts?|#short)\b|\b(?:youtube shorts?|short clip|shorts? video|whatsapp status|status video|lyric status|love status|sad status|30 sec(?:onds?)?(?:\s+status)?|reels compilation|tiktok compilation|funny clips?|try not to laugh|official teaser|movie teaser|teaser trailer|official trailer|movie trailer|film trailer)\b/i;
+const YT_HARD_NON_MUSIC_RE = /\b(?:diy|do it yourself|5-?minute crafts?|life hacks?|how to (?:make|build|fix|draw|create|cook|install|use|lagaye|banaye)|kaise (?:banaye|lagaye)|tutorial|unboxing|(?:tech|product|honest|hands[- ]?on)\s+review|gameplay|walkthrough|playthrough|speedrun|(?:valorant|gaming)\s+montage|podcast|full episode|documentary|downfall of|storytime|daily vlog|vlogs?|recipes?|cooking|kitchen|makeup tutorial|skincare|webinar|coding|python tutorial|programming|breaking news|latest news|live news|today news|daily news|news today|news bulletin|news update|newsroom|headlines?|samachar|khabar|khobor|aaj tak|zee news|ndtv|abp news|bbc news|fox news|cnn|wion|republic tv|al jazeera|atn bangla news|news ganga|press conference|weather report|weather forecast|stock market|share market|(?:match|cricket|football|sports|nba|ipl|news)\s+highlights|live wallpaper|screensaver|wallpapers?|visuals? only|visual purpose|no sound|no music|without music|silent|abstract liquid|satisfy?ing video|satisfaying|stock footage|drone footage|aerial views?|astro[- ]?lapse|time[- ]?lapse|walking tour|virtual walk|scenic relaxation|relaxation film|fantastic views|views of nature|scenic view|nature film|nature relaxation|calm horizon|relaxation time|(?:4k|8k)\s*[•|\-]?(?:uhd|hdr|scenic|nature|earth|europe|norway|views|ambience)|unreal places|dolby vision|fireplace\s+\d+\s+hours?)\b/i;
+const YT_VISUAL_MEDIA_RE = /\b(?:4k|8k)\s*(?:uhd|hdr|ultra\s*hd|60\s*fps|video|nature|scenic|relaxation|film)\b|\b(?:60\s*fps|uhd|ultra\s*hd|relaxation film|scenic view|nature film|nature relaxation|background video|live background)\b/i;
+const YT_MUSIC_TITLE_RE = /\b(?:song|songs|music|album|full album|playlist|audio|jukebox|lyrics|lyric|mv|m\/v|music video|official video|track|soundtrack|ost|lofi|lo-fi|beats?|mix|remix|unplugged|acoustic|cover|mashup|instrumental|symphony|concerto|ghazal|qawwali|bhajan|rap|freestyle|cipher|dj mix|megamix|ep|lp)\b/i;
+const YT_MUSIC_POSITIVE_TITLE_RE = /\b(?:official\s+(?:music\s+)?video|official\s+audio|official\s+(?:lyric|lyrics)\s+video|lyric\s+video|lyrics\s+video|official\s+song|full\s+song|full\s+album|audio\s+jukebox|jukebox|music\s+album|music\s+playlist|lofi\s+(?:mix|beats|playlist|hip\s*hop|radio)|soundtrack|ost|instrumental|unplugged|acoustic\s+(?:version|cover|session)|remix|mashup|ghazal|qawwali)\b/i;
+const YT_MUSIC_CHANNEL_RE = /(?:-\s*topic|\bvevo)$/i;
+const YT_BARE_NEWS_RE = /\bnews\b/i;
+
+/**
+ * Filters out DIY, news, tutorials, visual-only 4K/wallpaper videos, and short clips (<45s / Shorts)
+ * so YouTube mirror search only returns songs, music albums, and music playlists.
+ */
+export function isMusicYoutubeCandidate(item, { requireAuthority = false } = {}) {
+  if (!item) return false;
+  const title = String(item.title || "").trim();
+  if (!title) return false;
+  const channel = String(item.channel || item.channelTitle || item.artist || item.uploaderName || "").trim();
+  const navUrl = String(item.navUrl || item.url || item.sourceUrl || "").trim();
+  const lowerNav = navUrl.toLowerCase();
+  if (item.isShort === true || lowerNav.includes("/shorts/")) return false;
+  if (YT_SHORTS_CLIP_RE.test(`${title} ${navUrl}`)) return false;
+
+  const secs = Number.isFinite(item.durationSeconds)
+    ? item.durationSeconds
+    : parseDurationTextSeconds(item.duration);
+  if (secs > 0 && secs < 45) return false;
+
+  const combined = `${title} ${channel} ${String(item.snippet || "")}`;
+  if (YT_HARD_NON_MUSIC_RE.test(combined)) return false;
+
+  const hasTitleMusic = YT_MUSIC_TITLE_RE.test(title);
+  if (YT_VISUAL_MEDIA_RE.test(combined) && !hasTitleMusic) return false;
+
+  const hasRdList = lowerNav.includes("list=rd");
+  const hasArtistBadge = Boolean(item.hasArtistBadge);
+  const isMusicChannel = YT_MUSIC_CHANNEL_RE.test(channel);
+  const hasExplicitMusic = YT_MUSIC_POSITIVE_TITLE_RE.test(title);
+
+  if (YT_BARE_NEWS_RE.test(combined) && !(hasArtistBadge || isMusicChannel || hasExplicitMusic || (hasRdList && hasTitleMusic))) {
+    return false;
+  }
+
+  if (secs <= 0) {
+    return hasTitleMusic && (requireAuthority ? (hasRdList || hasArtistBadge || isMusicChannel) : true);
+  }
+  if (!requireAuthority) return true;
+  return hasRdList || hasArtistBadge || isMusicChannel || hasExplicitMusic;
+}
+
+export function nextRepeatMode(current) {
+  if (current === "all") return "one";
+  if (current === "one") return "off";
+  return "all";
+}
+
 export function isSingleMusicTrack(item) {
   if (!item) return false;
   if (COMPILATION_TITLE_RE.test(String(item.title || ""))) return false;
@@ -429,4 +484,261 @@ export function parseGitHubLatestApkRelease(releases) {
     };
   }
   return null;
+}
+
+const VARIANT_NOISE_RE = /\b(official|audio|video|lyrics|lyric|mv|m\/v|hd|4k|8k|uhd|full|song|songs|music|visualizer|version|film|mix|remix|dance|karaoke|lofi|lo-fi|slowed|reverb|unplugged|acoustic|cover|instrumental|reprise|status|teaser|extended|radio|edit|8d|sped|bass|boosted|male|female|feat\.?|ft\.?)\b/gi;
+const BRACKET_CONTENT_RE = /[\(\[\{].*?[\)\]\}]/g;
+const GENERIC_LABEL_RE = /\b(t-series|sony\s*music|zee\s*music|tips\s*official|speed\s*records|saregama|yrf|desi\s*music\s*factory|wave\s*music|vevo|topic|official|records|youtube)\b/i;
+const FROM_MOVIE_RE = /(?:\(|\[|\b)from\s+["“']?([^"”'\)\]\|\-]{2,40})["”']?/i;
+const ALBUM_EDITION_RE = /(?:\((?:Original\s+(?:Motion\s+Picture\s+)?Soundtrack|Deluxe(?:\s+Edition)?|From\s+[^)]+|OST)\)|\s*-\s*(?:Single|EP|Original\s+(?:Motion\s+Picture\s+)?Soundtrack))$/i;
+const GENERIC_ALBUM_VALUES = new Set([
+  "audius", "audius open stream", "catalog", "music catalog", "open podcasts",
+  "open radio", "live radio stream", "internet archive", "musicbrainz", "local",
+  "local library", "unknown", "unknown album", "single", "pop", "rock", "electronic",
+  "hip-hop/rap", "hip-hop", "indie", "alternative", "classical", "jazz", "r&b/soul", "lofi",
+  "youtube music"
+]);
+const VARIANT_VERSION_TOKENS = new Set([
+  "official", "audio", "video", "lyrics", "lyric", "mv", "hd", "4k", "8k", "uhd",
+  "full", "song", "songs", "music", "visualizer", "version", "film", "mix", "remix",
+  "dance", "karaoke", "lofi", "slowed", "reverb", "unplugged", "acoustic", "cover",
+  "instrumental", "reprise", "status", "teaser", "extended", "radio", "edit", "8d",
+  "sped", "bass", "boosted", "male", "female", "live", "mashup", "duet", "feat", "ft"
+]);
+
+function normalizeVariantSegment(raw) {
+  return String(raw || "")
+    .replace(BRACKET_CONTENT_RE, " ")
+    .toLowerCase()
+    .replace(VARIANT_NOISE_RE, " ")
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function cleanDisplaySongName(rawTitle, fallback = "") {
+  const segments = String(rawTitle || "")
+    .replace(BRACKET_CONTENT_RE, " ")
+    .split(/\s*[|\-–—•]\s*/)
+    .map((s) => s.replace(VARIANT_NOISE_RE, " ").replace(/\s+/g, " ").replace(/^[ ,\-|:]+|[ ,\-|:]+$/g, "").trim())
+    .filter((s) => s.length >= 2);
+  return (segments[0] || String(fallback || "").trim() || "Now Playing").slice(0, 40);
+}
+
+export function cleanMovieOrAlbumName(rawAlbum, songCore = "") {
+  const stripped = String(rawAlbum || "")
+    .trim()
+    .replace(ALBUM_EDITION_RE, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[ \-|:'"]+|[ \-|:'"]+$/g, "")
+    .trim();
+  if (stripped.length < 2) return "";
+  if (GENERIC_ALBUM_VALUES.has(stripped.toLowerCase())) return "";
+  const coreNorm = normalizeVariantSegment(songCore);
+  const albumNorm = normalizeVariantSegment(stripped);
+  if (albumNorm.length < 2 || (coreNorm && albumNorm === coreNorm)) return "";
+  return stripped;
+}
+
+export function extractAlbumOrMovieFromTitle(rawTitle, songCore = "", artistHint = "") {
+  const fromMatch = String(rawTitle || "").match(FROM_MOVIE_RE);
+  if (fromMatch?.[1]) {
+    const cleaned = cleanMovieOrAlbumName(fromMatch[1], songCore);
+    if (cleaned) return cleaned;
+  }
+  const artistNorm = normalizeVariantSegment(artistHint);
+  const coreNorm = normalizeVariantSegment(songCore);
+  const segments = String(rawTitle || "")
+    .replace(BRACKET_CONTENT_RE, " ")
+    .split(/\s*[|\-–—•]\s*/)
+    .slice(1, 3);
+  for (const seg of segments) {
+    const trimmed = seg.trim();
+    if (!trimmed || trimmed.startsWith("@") || trimmed.includes(",")) continue;
+    const norm = normalizeVariantSegment(trimmed);
+    if (norm.length < 3 || norm.length > 34 || trimmed.split(/\s+/).length > 4) continue;
+    if (GENERIC_LABEL_RE.test(trimmed)) continue;
+    if (artistNorm && (norm === artistNorm || artistNorm.includes(norm) || norm.includes(artistNorm))) continue;
+    if (coreNorm && (norm === coreNorm || norm.startsWith(`${coreNorm} `))) continue;
+    const cleaned = cleanMovieOrAlbumName(trimmed, songCore);
+    if (cleaned) return cleaned;
+  }
+  return "";
+}
+
+function extractSongCores(rawTitle, artistHint = "") {
+  const noBrackets = String(rawTitle || "").replace(BRACKET_CONTENT_RE, " ");
+  const artistNorm = normalizeVariantSegment(artistHint);
+  const cores = new Set();
+  const segments = noBrackets.split(/\s*[|\-–—•]\s*/).slice(0, 3);
+  segments.forEach((seg, idx) => {
+    const norm = normalizeVariantSegment(seg);
+    if (norm.length >= 2 && !(idx === 0 && artistNorm && norm === artistNorm)) {
+      if (idx === 0 || idx === 1) cores.add(norm);
+    }
+  });
+  return [...cores];
+}
+
+export function isSameSongVariant(seedTitle, candidateTitle, seedArtist = "", searchQuery = "") {
+  const seedCores = extractSongCores(seedTitle, seedArtist);
+  const cleanQuery = normalizeVariantSegment(searchQuery);
+  if (cleanQuery.length >= 3 && seedCores.some((c) => c.includes(cleanQuery) || cleanQuery.includes(c))) {
+    if (!seedCores.includes(cleanQuery)) seedCores.push(cleanQuery);
+  }
+  if (!seedCores.length) return false;
+
+  const candCores = extractSongCores(candidateTitle, seedArtist);
+  if (candCores.some((c) => seedCores.includes(c))) return true;
+
+  const allSeedTokens = new Set(normalizeVariantSegment(seedTitle).split(" ").filter((t) => t.length >= 2));
+  const candPrimaryTokens = (candCores[0] || "").split(" ").filter((t) => t.length >= 2);
+  if (!candPrimaryTokens.length) return false;
+  const candTokenSet = new Set(candPrimaryTokens);
+
+  for (const seedCore of seedCores) {
+    const seedTokens = seedCore.split(" ").filter((t) => t.length >= 2);
+    if (!seedTokens.length) continue;
+    if (seedTokens.every((t) => candTokenSet.has(t))) {
+      const extra = candPrimaryTokens.filter((t) => !seedTokens.includes(t));
+      if (!extra.length || extra.every((t) => VARIANT_VERSION_TOKENS.has(t) || allSeedTokens.has(t))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function mixEntryId(item) {
+  if (!item) return "";
+  if (item.videoId) return `yt:${item.videoId}`;
+  return String(item.id || `${item.providerId || "track"}:${item.title || ""}:${item.artist || ""}`);
+}
+
+export function interleaveSearchMixTail({
+  clickedTrack,
+  seedTitle,
+  seedArtist = "",
+  searchQuery = "",
+  sameAlbumTracks = [],
+  relatedTracks = [],
+  genreTracks = [],
+  openAudioTracks = [],
+  maxSize = 15
+}) {
+  if (!maxSize || maxSize <= 0) return [];
+  const clickedId = mixEntryId(clickedTrack);
+  const seenIds = new Set(clickedId ? [clickedId] : []);
+  const seenCores = new Set();
+  const seedCore = normalizeVariantSegment(seedTitle);
+  if (seedCore.length >= 2) seenCores.add(seedCore);
+
+  const isEligible = (item) => {
+    const id = mixEntryId(item);
+    if (!id || id === clickedId || seenIds.has(id)) return false;
+    if (isSameSongVariant(seedTitle, item.title || "", seedArtist, searchQuery)) return false;
+    const core = normalizeVariantSegment(extractSongCores(item.title || "", item.artist || "")[0] || item.title || "");
+    if (core.length >= 4 && seenCores.has(core)) return false;
+    return true;
+  };
+
+  const reserve = (item) => {
+    seenIds.add(mixEntryId(item));
+    const core = normalizeVariantSegment(extractSongCores(item.title || "", item.artist || "")[0] || item.title || "");
+    if (core.length >= 4) seenCores.add(core);
+  };
+
+  const albumPool = [];
+  for (const item of sameAlbumTracks) {
+    if (!isEligible(item)) continue;
+    reserve(item);
+    albumPool.push(item);
+    if (albumPool.length >= 3) break;
+  }
+
+  const buckets = [relatedTracks, genreTracks, openAudioTracks].map((list) =>
+    list.filter((item) => {
+      if (!isEligible(item)) return false;
+      reserve(item);
+      return true;
+    })
+  );
+  const restPool = interleaveSearchBuckets(buckets, maxSize);
+
+  const finalTail = [];
+  const albumSlots = new Set([0, 2, 5]);
+  let lastArtist = String(clickedTrack?.artist || "").trim().toLowerCase();
+  const takeWithDifferentArtist = (pool) => {
+    if (!pool.length) return null;
+    const idx = pool.findIndex((c) => {
+      const a = String(c?.artist || "").trim().toLowerCase();
+      return !lastArtist || !a || a !== lastArtist;
+    });
+    return pool.splice(idx >= 0 ? idx : 0, 1)[0];
+  };
+
+  let slot = 0;
+  while (finalTail.length < maxSize && (albumPool.length || restPool.length)) {
+    let pick = null;
+    if (albumSlots.has(slot) && albumPool.length) {
+      pick = takeWithDifferentArtist(albumPool);
+    } else if (restPool.length) {
+      pick = takeWithDifferentArtist(restPool);
+    } else {
+      pick = takeWithDifferentArtist(albumPool);
+    }
+    if (pick) {
+      finalTail.push(pick);
+      lastArtist = String(pick.artist || "").trim().toLowerCase();
+    }
+    slot += 1;
+  }
+  return finalTail;
+}
+
+export const AUDIO_ANTI_DISTORTION_CEILING = 0.841;
+export const AUDIO_PERCEPTUAL_EXPONENT = 1.45;
+
+export const AUDIO_SOUND_PROFILES = Object.freeze([
+  Object.freeze({
+    id: "balanced",
+    label: "Balanced",
+    description: "Warm low end, softened sharpness",
+    preAmpDb: -2.5,
+    bandGainsDb: Object.freeze([2.5, 1.2, 0.0, -1.5, -0.5])
+  }),
+  Object.freeze({
+    id: "warm_bass",
+    label: "Warm Bass",
+    description: "Fuller bass with extra headroom",
+    preAmpDb: -4.0,
+    bandGainsDb: Object.freeze([4.0, 2.0, -0.5, -1.5, -1.0])
+  }),
+  Object.freeze({
+    id: "vocal_clear",
+    label: "Vocal Clear",
+    description: "Present vocals, tamed sibilance",
+    preAmpDb: -2.0,
+    bandGainsDb: Object.freeze([0.5, 0.5, 1.8, -1.0, 0.5])
+  }),
+  Object.freeze({
+    id: "flat",
+    label: "Flat",
+    description: "Original unmodified audio",
+    preAmpDb: 0.0,
+    bandGainsDb: Object.freeze([0.0, 0.0, 0.0, 0.0, 0.0])
+  })
+]);
+
+export function getAudioSoundProfile(rawId) {
+  const clean = String(rawId || "").trim().toLowerCase();
+  return AUDIO_SOUND_PROFILES.find((p) => p.id === clean) || AUDIO_SOUND_PROFILES[0];
+}
+
+export function mapAudioVolumeToGain(volumePercent, antiDistortion = true) {
+  const clamped = Math.max(0, Math.min(1, (Number(volumePercent) || 0) / 100));
+  if (clamped <= 0) return 0;
+  const curved = Math.pow(clamped, AUDIO_PERCEPTUAL_EXPONENT);
+  const ceiling = antiDistortion ? AUDIO_ANTI_DISTORTION_CEILING : 1;
+  return Math.max(0, Math.min(1, curved * ceiling));
 }

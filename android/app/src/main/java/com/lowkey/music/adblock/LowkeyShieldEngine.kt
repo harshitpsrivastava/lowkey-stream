@@ -114,7 +114,8 @@ object LowkeyShieldEngine {
 
     fun isSafeBrowserUrl(urlString: String?): Boolean {
         if (urlString.isNullOrBlank()) return false
-        val uri = runCatching { Uri.parse(urlString) }.getOrNull() ?: return false
+        val uri = runCatching { URI(urlString.trim()) }.getOrNull() ?: return false
+        if (!uri.userInfo.isNullOrBlank()) return false
         val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
         if (scheme != "https" && scheme != "http") return false
         val host = uri.host?.lowercase(Locale.US).orEmpty()
@@ -125,6 +126,16 @@ object LowkeyShieldEngine {
             host.endsWith(".youtube-nocookie.com") ||
             host == "accounts.google.com" ||
             host == "consent.google.com"
+    }
+
+    fun isSafeEmbedUrl(urlString: String?): Boolean {
+        if (urlString.isNullOrBlank()) return false
+        val uri = runCatching { URI(urlString.trim()) }.getOrNull() ?: return false
+        if (!uri.userInfo.isNullOrBlank()) return false
+        if (uri.scheme?.lowercase(Locale.US) != "https") return false
+        val host = uri.host?.lowercase(Locale.US).orEmpty()
+        val path = uri.path.orEmpty()
+        return host in YOUTUBE_HOSTS && path.startsWith("/embed/")
     }
 
     fun buildBrowserBridgeScript(): String = """
@@ -675,20 +686,28 @@ object LowkeyShieldEngine {
         preferH264: Boolean,
         disableAv1Only: Boolean = false
     ): String {
-        if (!preferH264 && !disableAv1Only) return ""
+        if (!preferH264 && !disableAv1Only) {
+            return "window.__lowkeyPreferH264 = false; window.__lowkeyDisableAv1Only = false;"
+        }
         val av1OnlyCheck = """
+            if (!window.__lowkeyDisableAv1Only) return false;
             var s = String(t || '').toLowerCase();
             return s.indexOf('av01') !== -1 || s.indexOf('av1') !== -1;
         """.trimIndent()
         val legacyCheck = """
+            if (!window.__lowkeyPreferH264 && !window.__lowkeyDisableAv1Only) return false;
             var s = String(t || '').toLowerCase();
-            return s.indexOf('vp9') !== -1 || s.indexOf('vp09') !== -1 ||
-                   s.indexOf('vp8') !== -1 || s.indexOf('av01') !== -1 || s.indexOf('av1') !== -1;
+            if (window.__lowkeyPreferH264 && (s.indexOf('vp9') !== -1 || s.indexOf('vp09') !== -1 || s.indexOf('vp8') !== -1)) {
+              return true;
+            }
+            return s.indexOf('av01') !== -1 || s.indexOf('av1') !== -1;
         """.trimIndent()
         val checkBody = if (preferH264) legacyCheck else av1OnlyCheck
         return """
             (function() {
               try {
+                window.__lowkeyPreferH264 = ${preferH264};
+                window.__lowkeyDisableAv1Only = ${disableAv1Only};
                 if (window.__lowkeyH264Hooked) return;
                 window.__lowkeyH264Hooked = true;
                 var isBlockedCodec = function(t) {
@@ -752,7 +771,8 @@ object LowkeyShieldEngine {
     fun buildChromeFreePlayerBridgeScript(
         initialVolume: Float,
         startPaused: Boolean = false,
-        audioOnlyMode: Boolean = false
+        audioOnlyMode: Boolean = false,
+        dataSaverMode: Boolean = false
     ): String {
         val volClamped = initialVolume.coerceIn(0f, 1f)
         return """
@@ -771,13 +791,75 @@ object LowkeyShieldEngine {
 
                 ensureChromeHide();
 
+                window.__lowkeyUpgradeHd = function(flushBuffer) {
+                  try {
+                    if (window.__lowkeyAudioOnly || window.__lowkeyPrewarming) return;
+                    var mp = document.getElementById('movie_player');
+                    if (!mp) return;
+                    var v = document.querySelector('video.html5-main-video');
+                    var w = Math.max(window.innerWidth || 0, 1080);
+                    var h = Math.max(window.innerHeight || 0, 1920);
+                    if (typeof mp.setSize === 'function') {
+                      try { mp.setSize(w, h); } catch (e) {}
+                    }
+                    try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+                    var levels = typeof mp.getAvailableQualityLevels === 'function'
+                      ? (mp.getAvailableQualityLevels() || [])
+                      : [];
+                    var targetQ = 'hd720';
+                    var preferred = ['hd1080', 'hd720', 'large'];
+                    for (var qi = 0; qi < preferred.length; qi++) {
+                      if (levels.indexOf(preferred[qi]) !== -1) {
+                        targetQ = preferred[qi];
+                        break;
+                      }
+                    }
+                    if (typeof mp.setPlaybackQualityRange === 'function') {
+                      var minQ = (levels.indexOf('hd720') !== -1 || !levels.length) ? 'hd720' : targetQ;
+                      var maxQ = (levels.indexOf('hd1080') !== -1 || !levels.length) ? 'hd1080' : targetQ;
+                      try { mp.setPlaybackQualityRange(minQ, maxQ); } catch (e) {}
+                    }
+                    if (typeof mp.setPlaybackQuality === 'function') {
+                      try { mp.setPlaybackQuality(targetQ); } catch (e) {}
+                    }
+                    if (flushBuffer && v && isFinite(v.currentTime) && v.currentTime > 0.35 && !window.__lowkeyAdActive) {
+                      var nowTs = Date.now();
+                      if (nowTs - (window.__lowkeyLastHdFlushAt || 0) >= 600) {
+                        window.__lowkeyLastHdFlushAt = nowTs;
+                        var resumeSec = v.currentTime;
+                        if (typeof mp.seekTo === 'function') {
+                          try { mp.seekTo(resumeSec, true); } catch (e) {}
+                        }
+                      }
+                    }
+                  } catch (e) {}
+                };
+
                 window.__lowkeyAudioOnly = ${audioOnlyMode};
+                window.__lowkeyDataSaver = ${dataSaverMode};
+                var clearHdUpgradeTimers = function() {
+                  if (Array.isArray(window.__lowkeyHdTimers)) {
+                    for (var ti = 0; ti < window.__lowkeyHdTimers.length; ti++) {
+                      clearTimeout(window.__lowkeyHdTimers[ti]);
+                    }
+                  }
+                  window.__lowkeyHdTimers = [];
+                };
+                var scheduleHdUpgrade = function(flushLowBuffer) {
+                  clearHdUpgradeTimers();
+                  window.__lowkeyHdTimers = [
+                    setTimeout(function() { window.__lowkeyUpgradeHd && window.__lowkeyUpgradeHd(flushLowBuffer); }, 140),
+                    setTimeout(function() { window.__lowkeyUpgradeHd && window.__lowkeyUpgradeHd(false); }, 650),
+                    setTimeout(function() { window.__lowkeyUpgradeHd && window.__lowkeyUpgradeHd(false); }, 1800)
+                  ];
+                };
                 var applyAudioOnlyMode = function() {
                   try {
                     var host = document.head || document.documentElement;
                     var existing = document.getElementById('lowkey-audio-only-style');
                     if (window.__lowkeyAudioOnly) {
                       window.__lowkeyWasAudioOnly = true;
+                      clearHdUpgradeTimers();
                       if (!existing && host) {
                         var as = document.createElement('style');
                         as.id = 'lowkey-audio-only-style';
@@ -785,18 +867,29 @@ object LowkeyShieldEngine {
                         host.appendChild(as);
                       }
                       var mpLow = document.getElementById('movie_player');
-                      if (mpLow && typeof mpLow.setPlaybackQuality === 'function') {
-                        mpLow.setPlaybackQuality('tiny');
+                      if (mpLow) {
+                        if (window.__lowkeyDataSaver) {
+                          if (typeof mpLow.setPlaybackQualityRange === 'function') {
+                            try { mpLow.setPlaybackQualityRange('tiny', 'small'); } catch (e) {}
+                          }
+                          if (typeof mpLow.setPlaybackQuality === 'function') {
+                            try { mpLow.setPlaybackQuality('tiny'); } catch (e) {}
+                          }
+                        } else {
+                          // Avoid forcing 'tiny' (low-bitrate thin/sharp audio); let ABR deliver clean audio.
+                          if (typeof mpLow.setPlaybackQualityRange === 'function') {
+                            try { mpLow.setPlaybackQualityRange('medium', 'large'); } catch (e) {}
+                          }
+                          if (typeof mpLow.setPlaybackQuality === 'function') {
+                            try { mpLow.setPlaybackQuality('auto'); } catch (e) {}
+                          }
+                        }
                       }
                     } else {
                       if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
-                      if (window.__lowkeyWasAudioOnly) {
-                        window.__lowkeyWasAudioOnly = false;
-                        var mpAuto = document.getElementById('movie_player');
-                        if (mpAuto && typeof mpAuto.setPlaybackQuality === 'function') {
-                          mpAuto.setPlaybackQuality('default');
-                        }
-                      }
+                      var hadAudioOnly = !!window.__lowkeyWasAudioOnly;
+                      window.__lowkeyWasAudioOnly = false;
+                      scheduleHdUpgrade(hadAudioOnly);
                     }
                   } catch (e) {}
                 };
@@ -805,6 +898,11 @@ object LowkeyShieldEngine {
                 window.__lowkeySetAudioOnly = function(audioOnly) {
                   window.__lowkeyAudioOnly = !!audioOnly;
                   applyAudioOnlyMode();
+                };
+
+                window.__lowkeySetDataSaver = function(enabled) {
+                  window.__lowkeyDataSaver = !!enabled;
+                  if (window.__lowkeyAudioOnly) applyAudioOnlyMode();
                 };
 
                 window.__lowkeyTargetVolume = $volClamped;
@@ -891,20 +989,74 @@ object LowkeyShieldEngine {
 
                 window.__lowkeySetPrewarming = function(prewarm) {
                   window.__lowkeyPrewarming = !!prewarm;
+                  window.__lowkeyPreCueing = false;
                   var mp = document.getElementById('movie_player');
                   var v = document.querySelector('video.html5-main-video');
                   if (window.__lowkeyPrewarming) {
                     window.__lowkeyWantPlay = false;
+                    window.__lowkeyPreCueDone = false;
                     if (v) { v.muted = true; v.pause(); }
                     if (mp) {
                       if (typeof mp.mute === 'function') mp.mute();
                       if (typeof mp.pauseVideo === 'function') mp.pauseVideo();
                     }
                   } else {
+                    window.__lowkeyPreCueDone = false;
                     window.__lowkeyFadeInDone = false;
                     var tv = Math.max(0, Math.min(1, (window.__lowkeyTargetVolume || 0.85) * (window.__lowkeyDuckFactor || 1.0)));
                     if (v && v.volume > 0.05) v.volume = 0.02;
                     window.__lowkeyRampVolume(v, mp, tv, 32);
+                  }
+                };
+
+                window.__lowkeyPreCueShadow = function() {
+                  try {
+                    if (!window.__lowkeyPrewarming || window.__lowkeyPreCueDone) return;
+                    var mp = document.getElementById('movie_player');
+                    var v = document.querySelector('video.html5-main-video');
+                    if (!v) return;
+                    window.__lowkeyPreCueDone = true;
+                    window.__lowkeyPreCueing = true;
+                    v.muted = true;
+                    v.volume = 0;
+                    if (mp && typeof mp.mute === 'function') mp.mute();
+                    var finishCue = function() {
+                      window.__lowkeyPreCueing = false;
+                      if (!window.__lowkeyPrewarming) return;
+                      try {
+                        if (mp && typeof mp.pauseVideo === 'function') mp.pauseVideo();
+                        v.pause();
+                        if (mp && typeof mp.seekTo === 'function') mp.seekTo(0, true);
+                        if (isFinite(v.duration) && v.duration > 0) v.currentTime = 0;
+                      } catch (e) {}
+                    };
+                    var cueTimer = setTimeout(finishCue, 1100);
+                    var onCueTime = function() {
+                      if (!window.__lowkeyPrewarming || !window.__lowkeyPreCueing) {
+                        v.removeEventListener('timeupdate', onCueTime);
+                        clearTimeout(cueTimer);
+                        return;
+                      }
+                      var p = document.querySelector('.html5-video-player');
+                      var isAd = !!(p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting')));
+                      if (isAd) {
+                        if (!v.muted) v.muted = true;
+                        return;
+                      }
+                      if ((v.currentTime || 0) >= 0.35) {
+                        v.removeEventListener('timeupdate', onCueTime);
+                        clearTimeout(cueTimer);
+                        finishCue();
+                      }
+                    };
+                    v.addEventListener('timeupdate', onCueTime);
+                    if (mp && typeof mp.playVideo === 'function') mp.playVideo();
+                    if (typeof v.play === 'function') {
+                      var pr = v.play();
+                      if (pr && pr.catch) pr.catch(function(){});
+                    }
+                  } catch (e) {
+                    window.__lowkeyPreCueing = false;
                   }
                 };
 
@@ -924,6 +1076,8 @@ object LowkeyShieldEngine {
                     var v = document.querySelector('video.html5-main-video');
                     if (cmd === 'play') {
                       window.__lowkeyPrewarming = false;
+                      window.__lowkeyPreCueing = false;
+                      window.__lowkeyPreCueDone = false;
                       window.__lowkeyWantPlay = true;
                       var effVol = Math.max(0, Math.min(1, (window.__lowkeyTargetVolume || 0.85) * (window.__lowkeyDuckFactor || 1.0)));
                       if (mp && typeof mp.playVideo === 'function') mp.playVideo();
@@ -993,7 +1147,7 @@ object LowkeyShieldEngine {
                         var pmp = document.getElementById('movie_player');
                         if (pv) {
                           if (!pv.muted) pv.muted = true;
-                          if (!pv.paused) pv.pause();
+                          if (!pv.paused && !window.__lowkeyPreCueing) pv.pause();
                         }
                         if (pmp && typeof pmp.mute === 'function') pmp.mute();
                         return;

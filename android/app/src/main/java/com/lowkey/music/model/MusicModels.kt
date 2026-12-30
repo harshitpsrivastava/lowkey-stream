@@ -19,14 +19,12 @@ enum class EraStyle(val id: String, val label: String, val seedWord: String) {
 }
 
 enum class SearchPlatformId(val id: String, val label: String, val description: String) {
+    YOUTUBE("youtube", "YouTube", "Restriction-free verified YouTube search"),
     SPOTUBE("spotube", "Spotube", "Hybrid open-provider audio stream aggregator"),
     AUDIUS("audius", "Audius", "Full-length decentralized audio & mixes"),
     ARCHIVE("archive", "Internet Archive", "Public domain & open live recordings"),
     RADIO("radio", "Open Radio", "24/7 live internet radio stations"),
-    PODCASTS("podcasts", "Open Podcasts", "Full-length podcast & ambient episodes"),
-    MUSICBRAINZ("musicbrainz", "MusicBrainz", "Open encyclopedia song & release catalog"),
-    CATALOG("catalog", "Music Catalog", "Song metadata & 30-second previews"),
-    YOUTUBE("youtube", "YouTube", "Restriction-free verified YouTube search");
+    MUSICBRAINZ("musicbrainz", "MusicBrainz", "Open encyclopedia song & release catalog");
 
     companion object {
         val defaultIds: Set<String> = entries.map { it.id }.toSet()
@@ -41,15 +39,12 @@ data class SearchPlatformFilterOption(
 object SearchFilterCatalog {
     val options: List<SearchPlatformFilterOption> = listOf(
         SearchPlatformFilterOption("all", "All platforms"),
+        SearchPlatformFilterOption("youtube", "YouTube"),
         SearchPlatformFilterOption("spotube", "Spotube (All open)"),
         SearchPlatformFilterOption("audius", "Audius"),
         SearchPlatformFilterOption("archive", "Internet Archive"),
         SearchPlatformFilterOption("radio", "Open Radio"),
-        SearchPlatformFilterOption("podcasts", "Open Podcasts"),
-        SearchPlatformFilterOption("musicbrainz", "MusicBrainz"),
-        SearchPlatformFilterOption("catalog", "Music Catalog"),
-        SearchPlatformFilterOption("youtube", "YouTube"),
-        SearchPlatformFilterOption("local", "Local library")
+        SearchPlatformFilterOption("musicbrainz", "MusicBrainz")
     )
 
     fun labelFor(id: String): String = options.firstOrNull { it.id == id }?.label ?: "All platforms"
@@ -64,6 +59,72 @@ sealed interface UnifiedSearchEntry {
 
     data class Video(val video: YouTubeItem) : UnifiedSearchEntry {
         override val keyId: String get() = "yt:${video.videoId}"
+    }
+}
+
+data class QueueMutationResult<T>(
+    val queue: List<T>,
+    val currentIndex: Int,
+    val removedActiveTrack: Boolean = false
+)
+
+/**
+ * Pure queue-editing operations preserving current playback index safely across moves,
+ * play-next promotions, and track removals.
+ */
+object QueueOperations {
+    fun <T> moveItem(
+        queue: List<T>,
+        currentIndex: Int,
+        fromIndex: Int,
+        toIndex: Int
+    ): QueueMutationResult<T> {
+        if (queue.isEmpty() || fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) {
+            return QueueMutationResult(queue, currentIndex)
+        }
+        val mutable = queue.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        val nextCurrent = when {
+            currentIndex !in queue.indices -> currentIndex
+            currentIndex == fromIndex -> toIndex
+            fromIndex < currentIndex && toIndex >= currentIndex -> currentIndex - 1
+            fromIndex > currentIndex && toIndex <= currentIndex -> currentIndex + 1
+            else -> currentIndex
+        }
+        return QueueMutationResult(mutable, nextCurrent)
+    }
+
+    fun <T> removeItem(
+        queue: List<T>,
+        currentIndex: Int,
+        removeIndex: Int
+    ): QueueMutationResult<T> {
+        if (queue.isEmpty() || removeIndex !in queue.indices) {
+            return QueueMutationResult(queue, currentIndex)
+        }
+        val mutable = queue.toMutableList()
+        mutable.removeAt(removeIndex)
+        if (mutable.isEmpty()) {
+            return QueueMutationResult(emptyList(), -1, removedActiveTrack = removeIndex == currentIndex)
+        }
+        val removedActive = removeIndex == currentIndex
+        val nextCurrent = when {
+            currentIndex !in queue.indices -> -1
+            removeIndex < currentIndex -> currentIndex - 1
+            removedActive -> currentIndex.coerceIn(0, mutable.lastIndex)
+            else -> currentIndex
+        }
+        return QueueMutationResult(mutable, nextCurrent, removedActiveTrack = removedActive)
+    }
+
+    fun stableQueueKeys(keyIds: List<String>): List<String> {
+        val counts = HashMap<String, Int>(keyIds.size)
+        return keyIds.map { id ->
+            val count = (counts[id] ?: 0) + 1
+            counts[id] = count
+            "$id#$count"
+        }
     }
 }
 
@@ -114,6 +175,111 @@ data class TrackItem(
             isPreviewOnly = obj.optBoolean("isPreviewOnly", false),
             isLive = obj.optBoolean("isLive", false)
         )
+    }
+}
+
+enum class PlaylistSourceMode(val id: String, val label: String, val description: String) {
+    YOUTUBE_MUSIC("youtube_music", "YouTube Music", "Official single songs & albums from YouTube Music"),
+    OPEN_AUDIO("open_audio", "Open Audio", "Full-length open streams (Audius, Archive, MusicBrainz)"),
+    HYBRID("hybrid", "Hybrid", "YouTube Music first with open-audio backup");
+
+    companion object {
+        fun fromId(id: String?): PlaylistSourceMode =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: YOUTUBE_MUSIC
+    }
+}
+
+data class PlaylistCustomization(
+    val playlistKey: String,
+    val customName: String = "",
+    val customSubtitle: String = "",
+    val customMood: String = "",
+    val customQuery: String = "",
+    val sourceMode: PlaylistSourceMode = PlaylistSourceMode.YOUTUBE_MUSIC,
+    val customTracks: List<UnifiedSearchEntry> = emptyList(),
+    val hasCustomTrackList: Boolean = false
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("playlistKey", playlistKey)
+        put("customName", customName)
+        put("customSubtitle", customSubtitle)
+        put("customMood", customMood)
+        put("customQuery", customQuery)
+        put("sourceMode", sourceMode.id)
+        put("hasCustomTrackList", hasCustomTrackList)
+        val arr = JSONArray()
+        customTracks.take(50).forEach { entry ->
+            when (entry) {
+                is UnifiedSearchEntry.Video -> arr.put(JSONObject().apply {
+                    put("kind", "video")
+                    put("video", entry.video.toJson())
+                })
+                is UnifiedSearchEntry.Audio -> arr.put(JSONObject().apply {
+                    put("kind", "audio")
+                    put("track", entry.track.toJson())
+                })
+            }
+        }
+        put("customTracks", arr)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): PlaylistCustomization? {
+            val key = obj.optString("playlistKey", "").trim()
+            if (key.isBlank()) return null
+            val arr = obj.optJSONArray("customTracks")
+            val parsedTracks = buildList {
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        when (item.optString("kind")) {
+                            "video" -> item.optJSONObject("video")?.let { vj ->
+                                val yt = YouTubeItem.fromJson(vj)
+                                if (yt.videoId.isNotBlank()) add(UnifiedSearchEntry.Video(yt))
+                            }
+                            "audio" -> item.optJSONObject("track")?.let { tj ->
+                                add(UnifiedSearchEntry.Audio(TrackItem.fromJson(tj)))
+                            }
+                        }
+                    }
+                }
+            }
+            return PlaylistCustomization(
+                playlistKey = key,
+                customName = obj.optString("customName", ""),
+                customSubtitle = obj.optString("customSubtitle", ""),
+                customMood = obj.optString("customMood", ""),
+                customQuery = obj.optString("customQuery", ""),
+                sourceMode = PlaylistSourceMode.fromId(obj.optString("sourceMode", "")),
+                customTracks = parsedTracks,
+                hasCustomTrackList = obj.optBoolean("hasCustomTrackList", parsedTracks.isNotEmpty())
+            )
+        }
+    }
+}
+
+data class LocalMusicFolder(
+    val treeUri: String,
+    val displayName: String,
+    val trackCount: Int = 0
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("treeUri", treeUri)
+        put("displayName", displayName)
+        put("trackCount", trackCount)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): LocalMusicFolder? {
+            val uri = obj.optString("treeUri", "").trim()
+            if (uri.isBlank()) return null
+            val label = obj.optString("displayName", "").trim().ifBlank { "Music folder" }
+            return LocalMusicFolder(
+                treeUri = uri,
+                displayName = label,
+                trackCount = obj.optInt("trackCount", 0).coerceAtLeast(0)
+            )
+        }
     }
 }
 
@@ -208,6 +374,30 @@ data class PlaybackSnapshot(
     val positionMs: Long = 0L
 )
 
+enum class LowkeyRepeatMode(val wireValue: String) {
+    OFF("off"),
+    ALL("all"),
+    ONE("one");
+
+    fun next(): LowkeyRepeatMode = when (this) {
+        OFF -> ALL
+        ALL -> ONE
+        ONE -> OFF
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): LowkeyRepeatMode {
+            val raw = obj.optString("repeatMode", "").lowercase()
+            return when (raw) {
+                "all" -> ALL
+                "one" -> ONE
+                "off" -> OFF
+                else -> if (obj.optBoolean("repeatEnabled", false)) ONE else OFF
+            }
+        }
+    }
+}
+
 data class UnifiedPlaybackSnapshot(
     val playlistId: String = "",
     val playlistName: String = "",
@@ -215,7 +405,7 @@ data class UnifiedPlaybackSnapshot(
     val currentIndex: Int = -1,
     val positionMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
-    val repeatEnabled: Boolean = false
+    val repeatMode: LowkeyRepeatMode = LowkeyRepeatMode.OFF
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("playlistId", playlistId)
@@ -223,7 +413,8 @@ data class UnifiedPlaybackSnapshot(
         put("currentIndex", currentIndex)
         put("positionMs", positionMs.coerceAtLeast(0L))
         put("shuffleEnabled", shuffleEnabled)
-        put("repeatEnabled", repeatEnabled)
+        put("repeatMode", repeatMode.wireValue)
+        put("repeatEnabled", repeatMode != LowkeyRepeatMode.OFF)
         val arr = JSONArray()
         entries.take(50).forEach { entry ->
             when (entry) {
@@ -269,7 +460,7 @@ data class UnifiedPlaybackSnapshot(
                 currentIndex = obj.optInt("currentIndex", 0).coerceIn(0, parsed.lastIndex),
                 positionMs = obj.optLong("positionMs", 0L).coerceAtLeast(0L),
                 shuffleEnabled = obj.optBoolean("shuffleEnabled", false),
-                repeatEnabled = obj.optBoolean("repeatEnabled", false)
+                repeatMode = LowkeyRepeatMode.fromJson(obj)
             )
         }
     }
@@ -623,7 +814,6 @@ object GreetingSchedule {
 enum class TutorialDestination(val badgeLabel: String) {
     HOME("HOME"),
     SEARCH("SEARCH"),
-    DISCOVER("DISCOVER"),
     LIBRARY("LIBRARY"),
     LOCAL("LOCAL"),
     PLAYER("PLAYER & GESTURES"),
@@ -655,21 +845,10 @@ object AppTutorialCatalog {
             id = "search",
             destination = TutorialDestination.SEARCH,
             title = "Unified Multi-Source Search",
-            subtitle = "Find full tracks across YouTube and 8 open-audio sources in one list.",
+            subtitle = "Find full tracks across YouTube, Spotube, and open-audio sources in one list.",
             highlights = listOf(
-                "Use the platform dropdown to switch between All, YouTube, Spotube, Audius, Archive, Open Radio, Podcasts, MusicBrainz, Catalog, or Local.",
-                "Keep Restriction-free ON for uninterrupted in-player streaming, or turn it OFF to open blocked tracks in Shield Browser.",
-                "Tracks labeled / 30-second preview play 30s samples; toggle 30s preview anytime."
-            )
-        ),
-        AppTutorialStep(
-            id = "discover",
-            destination = TutorialDestination.DISCOVER,
-            title = "Discover by Region & Era",
-            subtitle = "Browse mixes scoped to your selected music culture and decade.",
-            highlights = listOf(
-                "Switch between 90s, 2000s Nostalgia, and Latest Modern eras effortlessly.",
-                "Tap Refresh on Home or pick any mix card to queue full single-song playlists with artwork collages."
+                "Use the platform dropdown to switch between All, YouTube, Spotube, Audius, Archive, Open Radio, or MusicBrainz.",
+                "Keep Restriction-free ON for uninterrupted in-player streaming, or turn it OFF to open blocked tracks in Shield Browser."
             )
         ),
         AppTutorialStep(
