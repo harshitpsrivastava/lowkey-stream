@@ -210,9 +210,11 @@ object AppStorageCleaner {
     /**
      * Deletes disposable caches only; never touches files/lowkey_offline, databases, or prefs.
      */
-    fun clearDisposableCacheDirs(context: Context) {
+    fun clearDisposableCacheDirs(context: Context, includeImageCacheDir: Boolean = true) {
         cleanupSiblingUpdateFiles(File(context.cacheDir, UPDATES_DIR_NAME), keepFiles = emptySet())
-        runCatching { File(context.cacheDir, IMAGE_CACHE_DIR_NAME).deleteRecursively() }
+        if (includeImageCacheDir) {
+            runCatching { File(context.cacheDir, IMAGE_CACHE_DIR_NAME).deleteRecursively() }
+        }
         runCatching { File(context.cacheDir, WEBVIEW_CACHE_DIR_NAME).deleteRecursively() }
         runCatching { File(context.cacheDir, CRASH_REPORTS_DIR_NAME).deleteRecursively() }
         runCatching { File(context.filesDir, MEDIA_CACHE_DIR_NAME).deleteRecursively() }

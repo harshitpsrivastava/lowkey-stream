@@ -1289,9 +1289,9 @@ body[data-theme="mist"] {
   opacity: 1;
 }
 @keyframes lowkey-mic-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(201, 239, 119, .55); }
-  70% { box-shadow: 0 0 0 8px rgba(201, 239, 119, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(201, 239, 119, 0); }
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--lime) 55%, transparent); }
+  70% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--lime) 0%, transparent); }
+  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--lime) 0%, transparent); }
 }
 @media (prefers-reduced-motion: reduce) {
   .search-voice-button.is-listening { animation: none; }

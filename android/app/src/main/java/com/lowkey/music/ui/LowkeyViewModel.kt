@@ -4322,9 +4322,17 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             val app = getApplication<Application>()
             val (freedBytes, afterSummary, pendingCleared) = withContext(Dispatchers.IO) {
                 val beforeBytes = AppStorageCleaner.measureCacheUsage(app).totalBytes
-                runCatching { Coil.imageLoader(app).diskCache?.clear() }
+                val coilCleared = runCatching {
+                    val diskCache = Coil.imageLoader(app).diskCache
+                    if (diskCache != null) {
+                        diskCache.clear()
+                        true
+                    } else {
+                        false
+                    }
+                }.getOrDefault(false)
                 MediaCacheProvider.releaseAndClear(app)
-                AppStorageCleaner.clearDisposableCacheDirs(app)
+                AppStorageCleaner.clearDisposableCacheDirs(app, includeImageCacheDir = !coilCleared)
                 val after = AppStorageCleaner.measureCacheUsage(app)
                 val freed = (beforeBytes - after.totalBytes).coerceAtLeast(0L)
                 val pendingPath = _uiState.value.downloadedUpdateApkPath

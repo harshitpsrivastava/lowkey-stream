@@ -262,6 +262,9 @@ class ZeroGapAudioEngineTest {
         assertTrue(js.contains("cur >= dur - 0.65"))
         assertTrue(js.contains("window.__lowkeyFadeOutAndPause"))
         assertTrue(js.contains("window.__lowkeyResetEnded"))
+        assertTrue(js.contains("window.__lowkeyRestartGraceUntil"))
+        assertTrue(js.contains("window.__lowkeyGetTargetVolume"))
+        assertTrue(js.contains("if (!window.__lowkeyPrewarming)"))
         assertTrue(js.contains("play_smooth"))
         assertTrue(js.contains("setInterval(report, 220)"))
     }

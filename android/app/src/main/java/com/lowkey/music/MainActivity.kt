@@ -167,8 +167,7 @@ class MainActivity : ComponentActivity() {
                     onPickLocalFolder = { localFolderPicker.launch(null) },
                     voiceSearchState = voiceSearchState,
                     onStartVoiceSearch = { handleVoiceSearchToggle() },
-                    onCancelVoiceSearch = { voiceSearchController.cancel() },
-                    onSystemVoiceFallback = { launchSystemVoicePrompt() }
+                    onCancelVoiceSearch = { voiceSearchController.cancel() }
                 )
             }
         }

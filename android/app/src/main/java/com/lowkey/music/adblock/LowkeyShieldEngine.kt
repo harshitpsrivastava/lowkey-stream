@@ -987,7 +987,24 @@ object LowkeyShieldEngine {
                   window.__lowkeyLastSkippedEnd = -1;
                 };
 
+                if (typeof window.__lowkeyGetTargetVolume !== 'function') {
+                  window.__lowkeyGetTargetVolume = function() {
+                    var raw = window.__lowkeyTargetVolume;
+                    return (typeof raw === 'number' && isFinite(raw)) ? Math.max(0, Math.min(1, raw)) : 0.85;
+                  };
+                }
+                if (typeof window.__lowkeyGetDuckFactor !== 'function') {
+                  window.__lowkeyGetDuckFactor = function() {
+                    var raw = window.__lowkeyDuckFactor;
+                    return (typeof raw === 'number' && isFinite(raw)) ? Math.max(0.05, Math.min(1, raw)) : 1.0;
+                  };
+                }
                 window.__lowkeySetPrewarming = function(prewarm) {
+                  if (window.__lowkeyRampTimer) {
+                    clearTimeout(window.__lowkeyRampTimer);
+                    window.__lowkeyRampTimer = null;
+                  }
+                  window.__lowkeyRamping = false;
                   window.__lowkeyPrewarming = !!prewarm;
                   window.__lowkeyPreCueing = false;
                   var mp = document.getElementById('movie_player');
@@ -1006,8 +1023,8 @@ object LowkeyShieldEngine {
                     window.__lowkeyLastEndedKey = '';
                     window.__lowkeyEndEmittedAt = 0;
                     if (v) {
-                      v.muted = false;
-                      if (v.volume > 0.05) v.volume = 0.02;
+                      v.muted = (window.__lowkeyGetTargetVolume() <= 0.01);
+                      if (!v.muted && v.volume > 0.05) v.volume = 0.02;
                     }
                   }
                 };
@@ -1018,9 +1035,16 @@ object LowkeyShieldEngine {
                     window.__lowkeyPreCueing = false;
                     window.__lowkeyPreCueDone = false;
                     window.__lowkeyWantPlay = false;
+                    if (window.__lowkeyRampTimer) {
+                      clearTimeout(window.__lowkeyRampTimer);
+                      window.__lowkeyRampTimer = null;
+                    }
+                    window.__lowkeyRamping = false;
                     var mp = document.getElementById('movie_player');
                     var v = document.querySelector('video.html5-main-video');
-                    if (!v || v.paused || v.muted || (fadeMs || 0) <= 0) {
+                    var rawVol = (v && isFinite(v.volume)) ? Number(v.volume) : 0.5;
+                    var startVol = Math.max(0, Math.min(1, rawVol));
+                    if (!v || v.paused || v.muted || startVol <= 0.01 || (fadeMs || 0) <= 0) {
                       if (v) { v.muted = true; v.pause(); }
                       if (mp) {
                         if (typeof mp.mute === 'function') mp.mute();
@@ -1028,15 +1052,14 @@ object LowkeyShieldEngine {
                       }
                       return;
                     }
-                    if (window.__lowkeyRampTimer) {
-                      clearTimeout(window.__lowkeyRampTimer);
-                      window.__lowkeyRampTimer = null;
-                    }
-                    var startVol = Math.max(0.01, Math.min(1, Number(v.volume || 0.5)));
                     var steps = 5;
                     var delay = Math.max(12, Math.round((fadeMs || 180) / steps));
                     var step = 0;
                     var tickOut = function() {
+                      if (!window.__lowkeyPrewarming) {
+                        window.__lowkeyRampTimer = null;
+                        return;
+                      }
                       step += 1;
                       var frac = Math.max(0, 1 - (step / steps));
                       var nextV = startVol * frac;
@@ -1048,6 +1071,7 @@ object LowkeyShieldEngine {
                         window.__lowkeyRampTimer = setTimeout(tickOut, delay);
                       } else {
                         window.__lowkeyRampTimer = null;
+                        if (!window.__lowkeyPrewarming) return;
                         try {
                           v.muted = true;
                           v.pause();
@@ -1065,6 +1089,7 @@ object LowkeyShieldEngine {
                 window.__lowkeyResetEnded = function() {
                   window.__lowkeyLastEndedKey = '';
                   window.__lowkeyEndEmittedAt = 0;
+                  window.__lowkeyRestartGraceUntil = Date.now() + 1800;
                   window.__lowkeyFadeInDone = false;
                 };
 
@@ -1125,7 +1150,7 @@ object LowkeyShieldEngine {
                   if (window.__lowkeyPrewarming || window.__lowkeyAdActive) return;
                   var mp = document.getElementById('movie_player');
                   var v = document.querySelector('video.html5-main-video');
-                  var tv = Math.max(0, Math.min(1, (window.__lowkeyTargetVolume || 0.85) * d));
+                  var tv = Math.max(0, Math.min(1, window.__lowkeyGetTargetVolume() * d));
                   window.__lowkeyRampVolume(v, mp, tv, 30);
                 };
 
@@ -1141,10 +1166,13 @@ object LowkeyShieldEngine {
                       window.__lowkeyLastEndedKey = '';
                       window.__lowkeyEndEmittedAt = 0;
                       var rampMs = (cmd === 'play_smooth') ? 220 : 28;
-                      var effVol = Math.max(0, Math.min(1, (window.__lowkeyTargetVolume || 0.85) * (window.__lowkeyDuckFactor || 1.0)));
-                      if (cmd === 'play_smooth' && v && effVol > 0.05) {
-                        v.volume = 0.02;
-                        v.muted = false;
+                      var effVol = Math.max(0, Math.min(1, window.__lowkeyGetTargetVolume() * window.__lowkeyGetDuckFactor()));
+                      if (cmd === 'play_smooth') {
+                        window.__lowkeyRestartGraceUntil = Date.now() + 1800;
+                        if (v) {
+                          v.muted = (effVol <= 0.01);
+                          if (effVol > 0.05) v.volume = 0.02;
+                        }
                       }
                       if (mp && typeof mp.playVideo === 'function') mp.playVideo();
                       if (v && typeof v.play === 'function') { var p = v.play(); if (p && p.catch) p.catch(function(){}); }
@@ -1160,6 +1188,7 @@ object LowkeyShieldEngine {
                       if (sec <= 1) {
                         window.__lowkeyLastEndedKey = '';
                         window.__lowkeyEndEmittedAt = 0;
+                        window.__lowkeyRestartGraceUntil = Date.now() + 1800;
                       }
                       if (mp && typeof mp.seekTo === 'function') mp.seekTo(sec, true);
                       if (v && isFinite(v.duration) && v.duration > 0) v.currentTime = Math.min(sec, v.duration);
@@ -1211,7 +1240,7 @@ object LowkeyShieldEngine {
                           } else if (v && isFinite(v.duration) && v.duration > segEnd) {
                             v.currentTime = segEnd;
                           }
-                          var restoreVol = Math.max(0, Math.min(1, (window.__lowkeyTargetVolume || 0.85) * (window.__lowkeyDuckFactor || 1.0)));
+                          var restoreVol = Math.max(0, Math.min(1, window.__lowkeyGetTargetVolume() * window.__lowkeyGetDuckFactor()));
                           window.__lowkeyRampVolume(v, mp, restoreVol, 30);
                         } catch (e) {}
                         return true;
@@ -1258,7 +1287,7 @@ object LowkeyShieldEngine {
                         v.addEventListener('playing', function() {
                           if (!window.__lowkeyPrewarming && !window.__lowkeyAdActive && !window.__lowkeyFadeInDone) {
                             window.__lowkeyFadeInDone = true;
-                            var target = Math.max(0, Math.min(1, (window.__lowkeyTargetVolume || 0.85) * (window.__lowkeyDuckFactor || 1.0)));
+                            var target = Math.max(0, Math.min(1, window.__lowkeyGetTargetVolume() * window.__lowkeyGetDuckFactor()));
                             if (target > 0.05 && v.volume > 0.1) {
                               v.volume = 0.05;
                               window.__lowkeyRampVolume(v, mp, target, 24);
@@ -1294,17 +1323,23 @@ object LowkeyShieldEngine {
                         window.__lowkeyLastPlayingAt = Date.now();
                       }
                       var ytPlayerState = (mp && typeof mp.getPlayerState === 'function') ? mp.getPlayerState() : -1;
+                      var nowMs = Date.now();
+                      if (dur > 10 && cur < dur - 2.0 && (window.__lowkeyRestartGraceUntil || 0) > 0 && !v.paused && ytPlayerState !== 0) {
+                        window.__lowkeyRestartGraceUntil = 0;
+                      }
+                      var inRestartGrace = nowMs < (window.__lowkeyRestartGraceUntil || 0);
                       var reachedTrackEnd = (
-                        v.ended === true ||
-                        ytPlayerState === 0 ||
-                        (dur > 10 && cur >= dur - 0.65 && (v.paused || ytPlayerState === 0 || ytPlayerState === 2))
+                        !inRestartGrace && (
+                          v.ended === true ||
+                          ytPlayerState === 0 ||
+                          (dur > 10 && cur >= dur - 0.65 && (v.paused || ytPlayerState === 0 || ytPlayerState === 2))
+                        )
                       );
                       if (reachedTrackEnd && window.__lowkeyWantPlay && !isAdSuppressing) {
                         emitEndedOnce(v, dur);
                         return;
                       }
                       var isBufferingOrPlaying = (ytPlayerState === 1 || ytPlayerState === 3);
-                      var nowMs = Date.now();
                       if (!playing && !v.ended && ytPlayerState !== 0 && window.__lowkeyWantPlay && !isBufferingOrPlaying && v.readyState >= 2 && (nowMs - (window.__lowkeyLastAutoResumeAt || 0) >= 1200)) {
                         window.__lowkeyLastAutoResumeAt = nowMs;
                         if (mp && typeof mp.playVideo === 'function') {

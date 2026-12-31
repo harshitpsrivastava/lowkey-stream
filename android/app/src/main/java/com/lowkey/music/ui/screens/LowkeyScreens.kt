@@ -199,8 +199,7 @@ fun LowkeyAppScreen(
     onPickLocalFolder: () -> Unit = {},
     voiceSearchState: VoiceSearchState = VoiceSearchState(),
     onStartVoiceSearch: () -> Unit = {},
-    onCancelVoiceSearch: () -> Unit = {},
-    onSystemVoiceFallback: () -> Unit = {}
+    onCancelVoiceSearch: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -339,8 +338,7 @@ fun LowkeyAppScreen(
                             viewModel = viewModel,
                             voiceSearchState = voiceSearchState,
                             onStartVoiceSearch = onStartVoiceSearch,
-                            onCancelVoiceSearch = onCancelVoiceSearch,
-                            onSystemVoiceFallback = onSystemVoiceFallback
+                            onCancelVoiceSearch = onCancelVoiceSearch
                         )
                         MainTab.LIBRARY -> LibraryTab(state, viewModel)
                         MainTab.LOCAL -> LocalTab(state, viewModel, onPickLocalAudio, onPickLocalFolder)
@@ -990,8 +988,7 @@ private fun SearchTab(
     viewModel: LowkeyViewModel,
     voiceSearchState: VoiceSearchState = VoiceSearchState(),
     onStartVoiceSearch: () -> Unit = {},
-    onCancelVoiceSearch: () -> Unit = {},
-    onSystemVoiceFallback: () -> Unit = {}
+    onCancelVoiceSearch: () -> Unit = {}
 ) {
     var query by remember(state.searchQuery) { mutableStateOf(state.searchQuery) }
     val isListening = voiceSearchState.phase == VoiceSearchPhase.LISTENING
@@ -2575,6 +2572,7 @@ private fun UnifiedYouTubeWebViewStage(
 
     val deckRefs = remember { arrayOfNulls<NonInteractivePlayerWebView>(2) }
     val deckVideoIds = remember { arrayOfNulls<String>(2) }
+    val deckNeedsRewind = remember { booleanArrayOf(false, false) }
     val docHandlers = remember { arrayOfNulls<ScriptHandler>(2) }
     var activeSlot by remember { mutableIntStateOf(0) }
     val latestActiveSlot by rememberUpdatedState(activeSlot)
@@ -2650,12 +2648,19 @@ private fun UnifiedYouTubeWebViewStage(
         if (prewarmedWv != null && deckVideoIds[otherSlot] == video.videoId) {
             Log.d("LowkeyYT", "Pre-warm HIT deck=$otherSlot vid=${video.videoId}")
             // Smooth ~200 ms crossfade handoff: fade out Deck A while promoting warmed Deck B.
+            deckNeedsRewind[curSlot] = true
             curWv.evaluateJavascript(
                 "window.__lowkeyFadeOutAndPause ? window.__lowkeyFadeOutAndPause(180) : (window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(true));",
                 null
             )
             activeSlot = otherSlot
-            val seekJs = if (startSeconds > 0) "window.__lowkeyControl && window.__lowkeyControl('seek', $startSeconds);" else ""
+            val needsZeroSeek = startSeconds == 0 && deckNeedsRewind[otherSlot]
+            deckNeedsRewind[otherSlot] = true
+            val seekJs = when {
+                startSeconds > 0 -> "window.__lowkeyControl && window.__lowkeyControl('seek', $startSeconds);"
+                needsZeroSeek -> "window.__lowkeyControl && window.__lowkeyControl('seek', 0);"
+                else -> ""
+            }
             val playCmd = if (autoPlay) "play_smooth" else "pause"
             val sponsorJs = shadowSponsorCache
                 ?.takeIf { it.first == video.videoId && latestConfig.shieldsEnabled && latestConfig.skipSponsorSegments }
@@ -2675,6 +2680,7 @@ private fun UnifiedYouTubeWebViewStage(
         } else {
             Log.d("LowkeyYT", "Pre-warm MISS curDeck=$curSlot vid=${video.videoId} (warmed=${deckVideoIds[otherSlot]})")
             deckVideoIds[curSlot] = video.videoId
+            deckNeedsRewind[curSlot] = true
             curWv.evaluateJavascript(
                 "window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(false);",
                 null
@@ -2699,6 +2705,7 @@ private fun UnifiedYouTubeWebViewStage(
         val shadowWv = deckRefs[shadowSlot] ?: return@LaunchedEffect
         if (deckVideoIds[shadowSlot] != targetNext.videoId) {
             deckVideoIds[shadowSlot] = targetNext.videoId
+            deckNeedsRewind[shadowSlot] = false
             shadowReadyVideoId = null
             lastPreCuedVideoId = null
             val warmUrl = LowkeyShieldEngine.buildEmbedUrl(
@@ -2712,6 +2719,17 @@ private fun UnifiedYouTubeWebViewStage(
                 null
             )
             shadowWv.loadUrl(warmUrl, mapOf("Referer" to LowkeyShieldEngine.EMBED_REFERER))
+        } else if (deckNeedsRewind[shadowSlot]) {
+            // Reused deck in Repeat All (e.g. 2-song queue A -> B -> A): rewind back to t = 0 cleanly.
+            deckNeedsRewind[shadowSlot] = false
+            lastPreCuedVideoId = null
+            shadowReadyVideoId = targetNext.videoId
+            shadowWv.evaluateJavascript(
+                "window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(true); " +
+                    "window.__lowkeyResetEnded && window.__lowkeyResetEnded(); " +
+                    "window.__lowkeyControl && window.__lowkeyControl('seek', 0);",
+                null
+            )
         }
         if (latestConfig.shieldsEnabled && latestConfig.skipSponsorSegments) {
             val segments = SponsorBlockRepository.fetchSkipSegments(targetNext.videoId)

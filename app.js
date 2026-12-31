@@ -5209,6 +5209,8 @@ if (voiceSearchButton && SpeechRecognitionCtor) {
     recognition.maxAlternatives = 1;
     let voiceHadResult = false;
     let voiceErrorMessage = "";
+    let latestVoiceTranscript = "";
+    let finalSearchSent = false;
     activeRecognition = recognition;
     searchInput.value = "";
     searchInput.placeholder = "Listening…";
@@ -5233,9 +5235,11 @@ if (voiceSearchButton && SpeechRecognitionCtor) {
       const combined = `${finalText}${interim}`.trim();
       if (!combined) return;
       voiceHadResult = true;
+      latestVoiceTranscript = combined;
       searchInput.value = combined;
       clearSearchButton.hidden = false;
       if (finalText.trim()) {
+        finalSearchSent = true;
         void executeGlobalSearch(finalText.trim());
       }
     };
@@ -5264,6 +5268,10 @@ if (voiceSearchButton && SpeechRecognitionCtor) {
       } else {
         searchInput.placeholder = defaultSearchPlaceholder;
         searchBox?.classList.remove("is-voice-error");
+        if (!finalSearchSent && latestVoiceTranscript.trim()) {
+          finalSearchSent = true;
+          void executeGlobalSearch(latestVoiceTranscript.trim());
+        }
       }
     };
     try {

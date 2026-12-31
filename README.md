@@ -151,7 +151,7 @@ Lowkey brings Creative Commons and public-domain audio catalogs (`Audius`, `Inte
   - `12:00 PM – 3:59 PM`: **Good Afternoon**
   - `4:00 PM – 9:59 PM`: **Good Evening**
   - `10:00 PM – 3:59 AM`: **Night Vibes**
-- **Settings hierarchy (`v1.3.4`):** **Username &amp; Greeting** &rarr; **Lowkey Shield** &rarr; **Appearance** (6 themes) &rarr; **Region &amp; Audio Preferences** &rarr; **Open-Source Search Platforms** &rarr; **App Updates (GitHub)** &rarr; **Notifications &amp; PC Server (Optional)**.
+- **Settings hierarchy (`v1.4.1`):** **Username &amp; Greeting** &rarr; **Audio Quality &amp; EQ** &rarr; **Lowkey Shield** &rarr; **Appearance** (6 themes) &rarr; **Region &amp; Audio Preferences** &rarr; **Open-Source Search Platforms** &rarr; **App Updates (GitHub)** &rarr; **Storage &amp; cache** &rarr; **Notifications &amp; PC Server (Optional)**.
 
 </details>
 
@@ -203,7 +203,7 @@ node --test tests/test_web_modules.mjs
 cd android && ./gradlew testDebugUnitTest assembleDebug
 ```
 
-GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs Web, Python, and Android checks on every push/PR to `main` and publishes APK releases on `v*` tags. For past releases, architecture internals, solved edge cases, and the `v1.3.5` / `v1.4.0` roadmap, see [`ENGINEERING_LOG.md`](ENGINEERING_LOG.md).
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs Web, Python, and Android checks on every push/PR to `main` and publishes APK releases on `v*` tags. For past releases, architecture internals, solved edge cases, and the `v1.4.0` / `v1.4.1` release history, see [`ENGINEERING_LOG.md`](ENGINEERING_LOG.md).
 
 ---
 
