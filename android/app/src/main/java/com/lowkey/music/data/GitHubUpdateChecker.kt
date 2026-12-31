@@ -343,13 +343,10 @@ object GitHubUpdateChecker {
                     }
                 }
             }
-            updatesDir.listFiles()?.forEach { existing ->
-                if (existing.isFile && existing != outFile && existing != tmpFile &&
-                    (existing.name.endsWith(".apk") || existing.name.endsWith(".part"))
-                ) {
-                    existing.delete()
-                }
-            }
+            AppStorageCleaner.cleanupSiblingUpdateFiles(
+                updatesDir = updatesDir,
+                keepFiles = setOf(outFile, tmpFile)
+            )
             if (outFile.exists()) outFile.delete()
             if (!tmpFile.renameTo(outFile)) {
                 tmpFile.copyTo(outFile, overwrite = true)

@@ -11,11 +11,12 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import com.lowkey.music.data.AppStorageCleaner
 import java.io.File
 
 @OptIn(UnstableApi::class)
 object MediaCacheProvider {
-    private const val MAX_CACHE_BYTES = 256L * 1024L * 1024L // 256 MB rolling audio cache
+    private const val MAX_CACHE_BYTES = 128L * 1024L * 1024L // 128 MB rolling audio cache (zero playback loss)
 
     @Volatile
     private var cache: SimpleCache? = null
@@ -23,10 +24,24 @@ object MediaCacheProvider {
     fun getCache(context: Context): SimpleCache {
         return cache ?: synchronized(this) {
             cache ?: SimpleCache(
-                File(context.applicationContext.filesDir, "lowkey_media_cache"),
+                File(context.applicationContext.cacheDir, AppStorageCleaner.MEDIA_CACHE_DIR_NAME),
                 LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES),
                 StandaloneDatabaseProvider(context.applicationContext)
             ).also { cache = it }
+        }
+    }
+
+    /**
+     * Releases SimpleCache safely and removes both current (cacheDir) and legacy (filesDir) audio cache folders.
+     * Must be called off the main thread.
+     */
+    fun releaseAndClear(context: Context) {
+        val appContext = context.applicationContext
+        synchronized(this) {
+            runCatching { cache?.release() }
+            cache = null
+            runCatching { File(appContext.cacheDir, AppStorageCleaner.MEDIA_CACHE_DIR_NAME).deleteRecursively() }
+            runCatching { File(appContext.filesDir, AppStorageCleaner.MEDIA_CACHE_DIR_NAME).deleteRecursively() }
         }
     }
 

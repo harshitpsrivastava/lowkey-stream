@@ -865,7 +865,15 @@ class PlaybackService : MediaSessionService() {
                 val effective = (mappedGain * audioFocusCoordinator.duckFactor).coerceIn(0f, 1f)
                 dispatchRemoteCommand("volume", seekMs = (effective * 1000f).toLong())
             } else {
-                smoothRampExoVolume(mappedGain * audioFocusCoordinator.duckFactor, durationMs = 28L)
+                val target = (mappedGain * audioFocusCoordinator.duckFactor).coerceIn(0f, 1f)
+                val delta = kotlin.math.abs(exoPlayer.volume - target)
+                if (delta < 0.08f) {
+                    activeVolumeRampRunnable?.let { mainHandler.removeCallbacks(it) }
+                    activeVolumeRampRunnable = null
+                    exoPlayer.volume = target
+                } else {
+                    smoothRampExoVolume(target, durationMs = 28L)
+                }
             }
         }
 

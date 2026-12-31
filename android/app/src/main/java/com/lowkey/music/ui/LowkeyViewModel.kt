@@ -26,7 +26,10 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import com.lowkey.music.adblock.LowkeyShieldEngine
 import com.lowkey.music.adblock.ShieldConfig
+import coil.Coil
 import com.lowkey.music.data.ApkInstallOutcome
+import com.lowkey.music.data.AppStorageCleaner
+import com.lowkey.music.data.CacheUsageSummary
 import com.lowkey.music.data.CandidateBucket
 import com.lowkey.music.data.GitHubUpdateChecker
 import com.lowkey.music.data.GitHubUpdateInfo
@@ -173,6 +176,8 @@ data class LowkeyUiState(
     val showUpdateReminderDialog: Boolean = false,
     val githubUpdateInfo: GitHubUpdateInfo? = null,
     val githubUpdateError: String? = null,
+    val cacheUsageSummary: CacheUsageSummary? = null,
+    val isClearingCache: Boolean = false,
     val statusMessage: String? = null
 ) {
     val currentEntry: UnifiedSearchEntry?
@@ -272,6 +277,8 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
     private var playlistAddSearchJob: Job? = null
     private var lastUpdateCheckAttemptMs: Long = 0L
     private var lastSponsorLookupVideoId: String? = null
+    private var lastAutoEndedVideoId: String? = null
+    private var lastAutoEndedAtMs: Long = 0L
     private val hybridVideoOrigins = ConcurrentHashMap<String, YouTubeItem>()
     private var pendingControllerAction: ((MediaController) -> Unit)? = null
     private var recommendationRotationOffset: Int = 0
@@ -485,6 +492,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         startPlaybackConnection()
+        runStartupStorageMaintenance()
         if (usePc) {
             fetchPcServerMixes(announce = false)
         }
@@ -725,7 +733,8 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             ) {
                 when (state.repeatMode) {
                     LowkeyRepeatMode.ALL -> {
-                        if (state.isMixedMediaQueue) {
+                        val c = mediaController
+                        if (state.isMixedMediaQueue || c == null || c.mediaItemCount <= 1 || c.repeatMode != Player.REPEAT_MODE_ALL) {
                             skipNext(isAutoAdvance = true)
                         }
                         return
@@ -2785,7 +2794,6 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 if (resetVideoToAudio) {
                     _youtubeJsCommands.tryEmit("window.__lowkeySetAudioOnly && window.__lowkeySetAudioOnly(true);")
                 }
-                _youtubeJsCommands.tryEmit("window.__lowkeySetSkipSegments && window.__lowkeySetSkipSegments([]);")
                 lastSponsorLookupVideoId = null
                 fetchSponsorSegmentsAsync(target.video.videoId)
             }
@@ -3012,6 +3020,49 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun pauseIfPlaying(): Boolean {
+        val state = _uiState.value
+        if (state.activeBrowserVideo != null) {
+            _browserJsCommands.tryEmit("window.__lowkeyBrowserControl && window.__lowkeyBrowserControl('pause');")
+            return true
+        }
+        if (state.activeYouTubeVideo != null && state.youtubeIsPlaying) {
+            _uiState.update { it.copy(youtubeIsPlaying = false) }
+            _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('pause');")
+            return true
+        }
+        val controller = mediaController
+        if (controller != null && controller.isPlaying) {
+            controller.pause()
+            return true
+        }
+        return false
+    }
+
+    fun resumeIfPaused() {
+        val state = _uiState.value
+        if (state.activeBrowserVideo != null) {
+            _browserJsCommands.tryEmit("window.__lowkeyBrowserControl && window.__lowkeyBrowserControl('play');")
+            return
+        }
+        if (state.activeYouTubeVideo != null) {
+            if (!state.youtubeIsPlaying) {
+                _uiState.update { it.copy(youtubeIsPlaying = true) }
+                _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('play');")
+            }
+            return
+        }
+        runWithController { controller ->
+            if (!controller.isPlaying) {
+                ensureControllerQueueLoaded(controller, _uiState.value)
+                if (controller.playbackState == Player.STATE_ENDED) {
+                    controller.seekTo(0L)
+                }
+                controller.play()
+            }
+        }
+    }
+
     fun skipNext(isAutoAdvance: Boolean = false) {
         flushOutgoingTrackedEntry(isNaturalEnd = isAutoAdvance)
         val state = _uiState.value
@@ -3078,9 +3129,11 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         _progressState.update { it.copy(audioPositionMs = clamped) }
     }
 
-    fun setVolume(volume: Float) {
+    fun setVolume(volume: Float, persist: Boolean = true) {
         val clamped = volume.coerceIn(0f, 1f)
-        prefs.volume = clamped
+        if (persist) {
+            prefs.volume = clamped
+        }
         mediaController?.volume = clamped
         _uiState.update { it.copy(volume = clamped) }
         if (_uiState.value.activeYouTubeVideo != null) {
@@ -3821,7 +3874,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         ) {
             _progressState.update { it.copy(youtubePositionMs = clampedPos, youtubeDurationMs = clampedDur) }
         }
-        val nearEnd = cur.repeatMode == LowkeyRepeatMode.ALL && clampedDur > 20_000L && clampedPos >= (clampedDur - 8_000L)
+        val nearEnd = cur.repeatMode == LowkeyRepeatMode.ALL && clampedDur > 12_000L && clampedPos >= (clampedDur - 15_000L)
         if (cur.youtubeIsPlaying != isPlaying || cur.shouldPreCueShadow != nearEnd) {
             _uiState.update {
                 if (it.activeYouTubeVideo?.videoId != currentVideo.videoId) it
@@ -3846,15 +3899,36 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
     fun onYouTubeEnded() {
         val state = _uiState.value
         val activeVideo = state.activeYouTubeVideo ?: return
+        val nowMs = System.currentTimeMillis()
+        if (lastAutoEndedVideoId == activeVideo.videoId && (nowMs - lastAutoEndedAtMs) < 1_800L) {
+            return
+        }
+        lastAutoEndedVideoId = activeVideo.videoId
+        lastAutoEndedAtMs = nowMs
         when (state.repeatMode) {
             LowkeyRepeatMode.ONE -> {
                 state.currentEntry?.let { recordTasteEvent(it, ListenEventKind.REPLAYED) }
                 _progressState.update { it.copy(youtubePositionMs = 0L) }
                 _uiState.update { it.copy(youtubeIsPlaying = true) }
-                _youtubeJsCommands.tryEmit("window.__lowkeyControl && window.__lowkeyControl('seek', 0); window.__lowkeyControl('play');")
+                _youtubeJsCommands.tryEmit(
+                    "window.__lowkeyResetEnded && window.__lowkeyResetEnded(); " +
+                        "window.__lowkeyControl && window.__lowkeyControl('seek', 0); " +
+                        "window.__lowkeyControl && window.__lowkeyControl('play_smooth');"
+                )
             }
             LowkeyRepeatMode.ALL -> {
-                skipNext(isAutoAdvance = true)
+                if (state.queue.size <= 1) {
+                    state.currentEntry?.let { recordTasteEvent(it, ListenEventKind.REPLAYED) }
+                    _progressState.update { it.copy(youtubePositionMs = 0L) }
+                    _uiState.update { it.copy(youtubeIsPlaying = true) }
+                    _youtubeJsCommands.tryEmit(
+                        "window.__lowkeyResetEnded && window.__lowkeyResetEnded(); " +
+                            "window.__lowkeyControl && window.__lowkeyControl('seek', 0); " +
+                            "window.__lowkeyControl && window.__lowkeyControl('play_smooth');"
+                    )
+                } else {
+                    skipNext(isAutoAdvance = true)
+                }
             }
             LowkeyRepeatMode.OFF -> {
                 flushOutgoingTrackedEntry(isNaturalEnd = true)
@@ -4200,6 +4274,71 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             val file = File(path)
             if (file.exists()) {
                 launchApkInstaller(file)
+            }
+        }
+    }
+
+    fun runStartupStorageMaintenance() {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val (pendingCleared, summary) = withContext(Dispatchers.IO) {
+                val curVer = AppStorageCleaner.currentAppVersionCode(app)
+                AppStorageCleaner.onAppVersionChanged(app, currentVersionCode = curVer)
+                val pendingPath = _uiState.value.downloadedUpdateApkPath
+                AppStorageCleaner.cleanupUpdateArtifacts(
+                    context = app,
+                    preserveApkPath = pendingPath,
+                    currentVersionCode = curVer
+                )
+                val missingPending = !pendingPath.isNullOrBlank() && !File(pendingPath).exists()
+                missingPending to AppStorageCleaner.measureCacheUsage(app)
+            }
+            _uiState.update { cur ->
+                cur.copy(
+                    downloadedUpdateApkPath = if (pendingCleared) null else cur.downloadedUpdateApkPath,
+                    needsInstallPermission = if (pendingCleared) false else cur.needsInstallPermission,
+                    cacheUsageSummary = summary
+                )
+            }
+        }
+    }
+
+    fun refreshCacheUsage() {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val summary = withContext(Dispatchers.IO) {
+                AppStorageCleaner.measureCacheUsage(app)
+            }
+            _uiState.update { it.copy(cacheUsageSummary = summary) }
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    @kotlin.OptIn(coil.annotation.ExperimentalCoilApi::class)
+    fun clearAppCache() {
+        if (_uiState.value.isClearingCache) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isClearingCache = true) }
+            val app = getApplication<Application>()
+            val (freedBytes, afterSummary, pendingCleared) = withContext(Dispatchers.IO) {
+                val beforeBytes = AppStorageCleaner.measureCacheUsage(app).totalBytes
+                runCatching { Coil.imageLoader(app).diskCache?.clear() }
+                MediaCacheProvider.releaseAndClear(app)
+                AppStorageCleaner.clearDisposableCacheDirs(app)
+                val after = AppStorageCleaner.measureCacheUsage(app)
+                val freed = (beforeBytes - after.totalBytes).coerceAtLeast(0L)
+                val pendingPath = _uiState.value.downloadedUpdateApkPath
+                val missingPending = !pendingPath.isNullOrBlank() && !File(pendingPath).exists()
+                Triple(freed, after, missingPending)
+            }
+            _uiState.update { cur ->
+                cur.copy(
+                    isClearingCache = false,
+                    cacheUsageSummary = afterSummary,
+                    downloadedUpdateApkPath = if (pendingCleared) null else cur.downloadedUpdateApkPath,
+                    needsInstallPermission = if (pendingCleared) false else cur.needsInstallPermission,
+                    statusMessage = "Cleared ${AppStorageCleaner.formatStorageSize(freedBytes)} of cached data"
+                )
             }
         }
     }

@@ -1,4 +1,4 @@
-export const APP_VERSION = "v119";
+export const APP_VERSION = "v120";
 
 export const SEARCH_PLATFORMS = [
   { id: "youtube", label: "YouTube", optionLabel: "YouTube", description: "Restriction-free verified YouTube music & video search", badge: "YouTube", category: "Video & Music" },

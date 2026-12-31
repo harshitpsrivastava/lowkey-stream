@@ -1,5 +1,6 @@
 package com.lowkey.music
 
+import com.lowkey.music.adblock.LowkeyShieldEngine
 import com.lowkey.music.data.SkipSegment
 import com.lowkey.music.data.SponsorBlockRepository
 import com.lowkey.music.data.SpotubeRepository
@@ -248,5 +249,20 @@ class ZeroGapAudioEngineTest {
                 "content://com.android.externalstorage.documents/tree/primary%3A"
             )
         )
+    }
+
+    @Test
+    fun playerBridgeIncludesReliableEndDetectionAndSmoothCrossfadeHelpers() {
+        val js = LowkeyShieldEngine.buildChromeFreePlayerBridgeScript(
+            initialVolume = 0.8f,
+            startPaused = false,
+            audioOnlyMode = true
+        )
+        assertTrue(js.contains("ytPlayerState === 0"))
+        assertTrue(js.contains("cur >= dur - 0.65"))
+        assertTrue(js.contains("window.__lowkeyFadeOutAndPause"))
+        assertTrue(js.contains("window.__lowkeyResetEnded"))
+        assertTrue(js.contains("play_smooth"))
+        assertTrue(js.contains("setInterval(report, 220)"))
     }
 }

@@ -21,7 +21,7 @@
     <link rel="dns-prefetch" href="https://itunes.apple.com" />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
     <noscript><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-    <link rel="stylesheet" href="styles.css?v=119" />
+    <link rel="stylesheet" href="styles.css?v=120" />
   </head>
   <body>
     <div class="app-shell">
@@ -71,6 +71,14 @@
               <span aria-hidden="true">⌕</span>
               <input id="search-input" type="search" placeholder="Search songs, artists, playlists, YouTube, or local library…" autocomplete="off" enterkeyhint="search" aria-label="Search songs, artists, playlists, YouTube, or local library" />
               <button class="search-clear" id="clear-search-button" type="button" aria-label="Clear search" hidden>×</button>
+              <button class="search-voice-button" id="voice-search-button" type="button" aria-label="Voice search" title="Search by voice" hidden>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+                  <path d="M5 10a7 7 0 0 0 14 0"></path>
+                  <line x1="12" y1="19" x2="12" y2="22"></line>
+                  <line x1="8" y1="22" x2="16" y2="22"></line>
+                </svg>
+              </button>
               <kbd title="Press / or Ctrl/Cmd+K to focus">/ · ⌘K</kbd>
             </label>
             <select id="search-platform-filter" class="search-platform-select" aria-label="Filter search platform" title="Choose music platform to search">
@@ -875,6 +883,6 @@
       </form>
     </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <script type="module" defer src="app.js?v=119"></script>
+    <script type="module" defer src="app.js?v=120"></script>
   </body>
 </html>

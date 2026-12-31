@@ -1,0 +1,126 @@
+package com.lowkey.music
+
+import com.lowkey.music.data.AppStorageCleaner
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class AppStorageCleanerTest {
+    @get:Rule
+    val tempDir = TemporaryFolder()
+
+    @Test
+    fun shouldDeleteUpdateApkHandlesVersionsAgeAndPartFiles() {
+        val now = 1_700_000_000_000L
+        val fresh = now - 5_000L
+        val expired = now - AppStorageCleaner.MAX_PENDING_APK_AGE_MS - 1_000L
+
+        assertTrue(
+            AppStorageCleaner.shouldDeleteUpdateApk(
+                fileName = "lowkey-v1.5.0.apk.part",
+                fileAbsolutePath = "/cache/updates/lowkey-v1.5.0.apk.part",
+                lastModifiedMs = fresh,
+                nowMs = now,
+                preserveApkPath = "/cache/updates/lowkey-v1.5.0.apk.part",
+                currentVersionCode = 10,
+                apkVersionCode = null
+            )
+        )
+        assertTrue(
+            AppStorageCleaner.shouldDeleteUpdateApk(
+                fileName = "lowkey-v1.4.0.apk",
+                fileAbsolutePath = "/cache/updates/lowkey-v1.4.0.apk",
+                lastModifiedMs = fresh,
+                nowMs = now,
+                preserveApkPath = "/cache/updates/lowkey-v1.4.0.apk",
+                currentVersionCode = 10,
+                apkVersionCode = 10
+            )
+        )
+        assertTrue(
+            AppStorageCleaner.shouldDeleteUpdateApk(
+                fileName = "lowkey-v1.5.0.apk",
+                fileAbsolutePath = "/cache/updates/lowkey-v1.5.0.apk",
+                lastModifiedMs = expired,
+                nowMs = now,
+                preserveApkPath = "/cache/updates/lowkey-v1.5.0.apk",
+                currentVersionCode = 10,
+                apkVersionCode = 11
+            )
+        )
+        assertTrue(
+            AppStorageCleaner.shouldDeleteUpdateApk(
+                fileName = "old.apk",
+                fileAbsolutePath = "/cache/updates/old.apk",
+                lastModifiedMs = fresh,
+                nowMs = now,
+                preserveApkPath = "/cache/updates/new.apk",
+                currentVersionCode = 10,
+                apkVersionCode = 11
+            )
+        )
+        assertFalse(
+            AppStorageCleaner.shouldDeleteUpdateApk(
+                fileName = "lowkey-v1.5.0.apk",
+                fileAbsolutePath = "/cache/updates/lowkey-v1.5.0.apk",
+                lastModifiedMs = fresh,
+                nowMs = now,
+                preserveApkPath = "/cache/updates/lowkey-v1.5.0.apk",
+                currentVersionCode = 10,
+                apkVersionCode = 11
+            )
+        )
+        assertFalse(
+            AppStorageCleaner.shouldDeleteUpdateApk(
+                fileName = "README.txt",
+                fileAbsolutePath = "/cache/updates/README.txt",
+                lastModifiedMs = expired,
+                nowMs = now,
+                preserveApkPath = null,
+                currentVersionCode = 10,
+                apkVersionCode = null
+            )
+        )
+    }
+
+    @Test
+    fun cleanupUpdateArtifactsRemovesStaleFilesAndKeepsOfflineDirUntouched() {
+        val updatesDir = tempDir.newFolder("updates")
+        val offlineDir = tempDir.newFolder("lowkey_offline")
+        val staleApk = File(updatesDir, "lowkey-v1.3.9.apk").apply { writeBytes(ByteArray(2048)) }
+        val orphanPart = File(updatesDir, "lowkey-v1.4.1.apk.part").apply { writeBytes(ByteArray(512)) }
+        val activeApk = File(updatesDir, "lowkey-v1.4.1.apk").apply { writeBytes(ByteArray(4096)) }
+        val offlineSong = File(offlineDir, "saved_track.mp3").apply { writeBytes(ByteArray(1024)) }
+
+        val reclaimed = AppStorageCleaner.cleanupUpdateArtifactsInDir(
+            updatesDir = updatesDir,
+            preserveApkPath = activeApk.absolutePath,
+            currentVersionCode = 10,
+            apkVersionResolver = { file -> if (file == activeApk) 11L else 9L }
+        )
+
+        assertEquals(2560L, reclaimed)
+        assertFalse(staleApk.exists())
+        assertFalse(orphanPart.exists())
+        assertTrue(activeApk.exists())
+        assertTrue(offlineSong.exists())
+    }
+
+    @Test
+    fun dirSizeBytesAndFormatStorageSizeHandleNestedAndMissingTargets() {
+        val root = tempDir.newFolder("measure")
+        val nested = File(root, "sub").apply { mkdirs() }
+        File(root, "a.bin").writeBytes(ByteArray(300))
+        File(nested, "b.bin").writeBytes(ByteArray(724))
+
+        assertEquals(1024L, AppStorageCleaner.dirSizeBytes(root))
+        assertEquals(0L, AppStorageCleaner.dirSizeBytes(File(root, "missing")))
+        assertEquals("512 B", AppStorageCleaner.formatStorageSize(512L))
+        assertEquals("1 KB", AppStorageCleaner.formatStorageSize(1024L))
+        assertEquals("2.5 MB", AppStorageCleaner.formatStorageSize((2.5 * 1024 * 1024).toLong()))
+    }
+}

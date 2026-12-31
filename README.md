@@ -10,10 +10,10 @@
 
 <p align="center">
   <a href="https://github.com/harshitpsrivastava/lowkey-stream/releases">
-    <img src="https://img.shields.io/badge/Android-v1.4.0%20(Build%2010)-c9ef77?style=for-the-badge&logo=android&logoColor=10110f" alt="Android v1.4.0" />
+    <img src="https://img.shields.io/badge/Android-v1.4.1%20(Build%2011)-c9ef77?style=for-the-badge&logo=android&logoColor=10110f" alt="Android v1.4.1" />
   </a>
   <a href="#web-pwa--python-server">
-    <img src="https://img.shields.io/badge/Web%20PWA-v119-141d19?style=for-the-badge&logo=googlechrome&logoColor=c9ef77" alt="Web PWA v119" />
+    <img src="https://img.shields.io/badge/Web%20PWA-v120-141d19?style=for-the-badge&logo=googlechrome&logoColor=c9ef77" alt="Web PWA v120" />
   </a>
   <a href="https://github.com/harshitpsrivastava/lowkey-stream/actions">
     <img src="https://img.shields.io/github/actions/workflow/status/harshitpsrivastava/lowkey-stream/ci.yml?branch=main&style=for-the-badge&label=CI" alt="CI Status" />
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="downloads/lowkey-v1.4.0.apk">Download Android APK (v1.4.0)</a>
+  <a href="https://github.com/harshitpsrivastava/lowkey-stream/releases/tag/v1.4.1">Download Android APK (v1.4.1)</a>
   &nbsp;&middot;&nbsp;
   <a href="https://github.com/harshitpsrivastava/lowkey-stream/releases">GitHub Releases</a>
   &nbsp;&middot;&nbsp;
@@ -99,11 +99,49 @@ Lowkey brings Creative Commons and public-domain audio catalogs (`Audius`, `Inte
 
 | Area | Highlights |
 | :--- | :--- |
-| **Unified Playback & Zero-Gap Engine** | Single `Media3 MediaSessionService` across open-audio catalogs and web embeds; single-authority `AudioFocusCoordinator`, `DefaultPreloadManager`, `256 MB` rolling `SimpleCache`, `WAKE_MODE_NETWORK`, Dual-Deck Shadow Pre-Warming with end-of-track muted buffer pre-cueing (`v1.3.5`), ~30 ms stepped gain ramps, and optional **"Prefer Open-Audio Gapless Engine"** routing in Audio-Only mode (`v1.4.0`). |
-| **Player Gestures, Queue & Background Mode** | Swipe **up/down** between mini player and expanded view; **drag `=` handle to reorder** and **tap `✕` to remove** songs directly in the Play Queue, rename queues, or **`+ Add` tracks in-player** without interrupting playback; toggle between **Video** and **Album Art** focus mode (with AV1 decode guard in Audio-Only mode); background notification & lockscreen controls across Home and Back; persistent multi-song queue and playback timestamps. |
-| **Personalized Discovery (Zero-Server)** | On-device **3-stage recommendation engine** (`RD` mix radio + Deezer related-artist expansion + 14-day decayed local skip/completion scoring and `3`-track artist spacing) with zero cloud tracking servers; `For Your Searches · <Genre>` single-song mixes (`~45s–10m` filtering out long compilations) with 2&times;2 collages; `embeddableOnly` queue filtering so playlists play cleanly; region & era isolation (`India`, `Global`, `US`, `UK`, `South Korea`, `Japan`, `Latin America`; `90s`, `2000s Nostalgia`, `Latest Modern`). |
+| **Unified Playback & Zero-Gap Engine** | Single `Media3 MediaSessionService` across open-audio catalogs and web embeds; single-authority `AudioFocusCoordinator`, `DefaultPreloadManager`, `128 MB` rolling `SimpleCache` in `cacheDir`, `WAKE_MODE_NETWORK`, Dual-Deck Shadow Pre-Warming with ~200 ms smooth crossfade handoff (`v1.4.1`), reliable `Repeat All` / `Repeat One` end detection (`v1.4.1`), **Audio Quality & EQ** (`Balanced`, `Warm Bass`, `Vocal Clear`, `Flat` with anti-distortion headroom), and optional **"Prefer Open-Audio Gapless Engine"** routing (`v1.4.0`). |
+| **Player Gestures, Queue & Voice Search** | Swipe **up/down** between mini player and expanded view; **drag `=` handle to reorder**, **tap `✕` to remove**, rename queues, or **`+ Add` tracks in-player**; **wobble-free volume slider** with tabular percentage readout (`v1.4.1`); **popup-free inline voice search** inside the search box on Android & Web (`v1.4.1`); compact `34 dp` top-bar search icon (`v1.4.1`); Video / Album Art focus toggle; background notification & lockscreen controls; persistent multi-song queue. |
+| **Personalized Mixes (Zero-Server)** | On-device **3-stage recommendation engine** (`RD` mix radio + Deezer related-artist expansion + 14-day decayed local skip/completion scoring and `3`-track artist spacing) with zero cloud tracking servers; `For Your Searches · <Genre>` single-song mixes (`~45s–10m`) with 2&times;2 collages; **editable YouTube Music playlists** (`v1.4.0`); cluttered Discover, Catalog & Podcasts feeds removed (`v1.4.0`); region & era isolation. |
 | **Lowkey Shield (Privacy Hygiene)** | Client-side tracker/analytics domain blocking, `youtube-nocookie.com` cookie isolation, compact mobile embed presentation, and optional k-anonymous **SponsorBlock** (`music_offtopic`, `sponsor`, `intro`) segment skipping. Respects creator embed settings by delegating restricted search links to an isolated browser view. |
-| **Onboarding, Settings & Offline** | Interactive 7-step first-run tutorial with **Skip** / **Explore Now** plus **App Guide** replay in Settings; offline caching for eligible open-audio (`TrackItem`) streams; local device folder picker; direct in-app GitHub release updater (`FileProvider`). |
+| **Onboarding, Storage & Offline** | Interactive 6-step in-app tutorial with **Skip** / **Explore Now** plus **App Guide** replay in Settings; **Local Folder Audio Fetch** (`OpenDocumentTree`, `v1.4.0`); offline caching for eligible open-audio (`TrackItem`) streams; **auto-deleting update APKs** after install (`MY_PACKAGE_REPLACED` + startup sweep), `60 MB` Coil image cache cap, preserved `cache/WebView`, and **Settings → Storage & cache → Clear** (`v1.4.1`); direct in-app GitHub release updater (`FileProvider`). |
+
+---
+
+## Tutorial & What's New (`v1.4.0` & `v1.4.1`)
+
+> You can also replay the updated interactive walkthrough inside the Android app anytime via **Settings → Profile → Replay Tutorial / App Guide**.
+
+### `v1.4.1` — Voice Search, Smooth Playback & Zero-Bloat Storage
+
+1. **Inline Voice Search (Android & Web)**
+   - **Android:** Open **Search** and tap the **mic icon** inside the search bar (no popup dialog). Grant microphone permission once — the bar highlights and shows **`Listening…`** with live audio bars. Speak a song, artist, or playlist to search immediately. If recognition misses or errors, the bar displays an editable message such as **`Didn't catch that · type or mic`** so you can type right away or tap the mic to retry. *(If mic permission is denied, Android automatically falls back to the system voice prompt when available.)*
+   - **Web PWA:** Click the **mic icon** inside the top search bar (Chromium/supported browsers with Web Speech API) for the same inline highlighted listening and editable error states.
+2. **Repeat All & Smooth Track-to-Track Crossfade**
+   - Turn on **Repeat All** in the expanded player: single-song queues restart smoothly without flickering, and multi-song queues detect track end reliably (`ytPlayerState === 0` + near-end guard) with a ~200 ms fade-out/fade-in handoff between Deck A and pre-warmed Deck B.
+   - **Web PWA:** Keeps the play button active during Repeat All / Repeat One transitions instead of flashing to Pause.
+3. **Wobble-Free Volume Slider**
+   - Drag the expanded player volume slider smoothly without thumb jitter or percentage width jumping — Android uses local drag state with tabular numerals (`tnum`) and persists only when you release; Web locks the percent label to a fixed `38 px` width.
+4. **Compact Top-Bar Search Icon (Android)**
+   - The wider `"Search"` pill on **Home**, **Library**, and **Settings** is now a clean **`34 dp` icon button** (automatically hidden on **Search** and **Local**).
+5. **Zero-Performance-Loss Storage Cleanup (Android)**
+   - Downloaded update APKs in `cache/updates/` are **auto-deleted immediately after installation** (`MY_PACKAGE_REPLACED` receiver + startup check), while `cache/WebView` stays warm across updates so YouTube embeds keep loading fast.
+   - Stream cache lives in `cacheDir/lowkey_media_cache` (capped at `128 MB`) and Coil artwork cache is capped at `60 MB`.
+   - To clear disposable caches manually without touching playlists, settings, or offline downloads, go to **Settings → Storage & cache → Clear**.
+
+### `v1.4.0` — Audio Quality & EQ, Editable Playlists, Local Folders & Focus Cleanup
+
+1. **Audio Quality & EQ Engine (Android)**
+   - Open **Settings → Audio Quality & EQ** to choose **Balanced** (default warm low-end), **Warm Bass**, **Vocal Clear**, or **Flat** — each profile applies negative pre-amp headroom plus an optional anti-distortion ceiling (`-1.5 dB`) so loud masters stay clean.
+   - Under **Settings → Region & Audio Preferences → AUDIO ENGINE**, toggle **Prefer Open-Audio Gapless Engine** to route eligible tracks through native `ExoPlayer` automatically while preserving video restore when you switch back to Video ON.
+2. **Local Folder Audio Fetch (Android)**
+   - Go to **Local** and tap **Add folder** to link an entire device music folder via Android's folder picker (`OpenDocumentTree`). Lowkey scans audio files inside the folder, persists permission across restarts, and lets you mix them into any queue.
+3. **Editable YouTube Music Playlists & Live Queue Editing**
+   - In **Library**, create or edit custom playlists with **YouTube Music** or open-audio source modes, rename mixes, pick moods, and update tracks.
+   - Inside the **expanded player**, drag the **`=` handle** to reorder songs, tap **`×`** to remove a track, rename the active queue, or tap **`+ Add`** to search and queue songs without stopping playback.
+4. **Focused Navigation & Hardened Local Server**
+   - Removed the redundant **Discover** tab (Android & Web) and hid `catalog` / `podcasts` from default search filters so **YouTube** and **Spotube** sit right at the top.
+   - Fixed **Night Vibes** light-theme contrast issues.
+   - **`server.py` security hardening:** Strict `Origin`/`Host` validation and JSON-object enforcement on mutating API routes (`POST`/`PATCH` reject non-object JSON with HTTP `400`).
 
 <details>
 <summary><strong>Clock-Synced Home Greetings &amp; Settings Order</strong></summary>
@@ -137,7 +175,7 @@ See [`pc-server/README.md`](pc-server/README.md) to run an isolated desktop data
 
 ### Native Android (`android/`)
 
-- **Prebuilt APK:** [`downloads/lowkey-v1.4.0.apk`](downloads/lowkey-v1.4.0.apk) (`v1.4.0` &middot; Build `10`) or [GitHub Releases](https://github.com/harshitpsrivastava/lowkey-stream/releases).
+- **Prebuilt APK:** [GitHub Releases (`v1.4.1`)](https://github.com/harshitpsrivastava/lowkey-stream/releases/tag/v1.4.1) (`v1.4.1` &middot; Build `11`, built automatically by CI on tag push) or previous local snapshot [`downloads/lowkey-v1.4.0.apk`](downloads/lowkey-v1.4.0.apk).
 - **Signing &amp; Security Note (`v1.3.1+`):** Debug builds share [`android/app/lowkey-debug.keystore`](android/app/lowkey-debug.keystore) so local builds and GitHub CI releases update in place cleanly. Because debug keystore credentials are public in build config, **only install APKs downloaded directly from `https://github.com/harshitpsrivastava/lowkey-stream` or built locally from source** *(for public release channels outside GitHub CI testing, replace with a private release keystore via repository secrets)*.
 
 Requires JDK 17+ and Android SDK Platform 35:

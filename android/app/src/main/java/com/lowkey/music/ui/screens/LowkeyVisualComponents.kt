@@ -123,6 +123,8 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -244,20 +246,17 @@ fun LowkeyTopBar(
                             shape = RoundedCornerShape(8.dp),
                             color = LowkeyCard,
                             border = BorderStroke(1.dp, LowkeyLine),
-                            modifier = Modifier.clickable(onClick = onSearchClick)
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clickable(onClick = onSearchClick)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Filled.Search,
                                     contentDescription = "Search",
-                                    tint = LowkeyMuted,
+                                    tint = LowkeyText,
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Text("Search", color = LowkeyMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
@@ -2106,6 +2105,10 @@ fun WebExpandedPlayerOverlay(
                         )
                     }
                 }
+                var isDraggingVolume by remember { mutableStateOf(false) }
+                var dragVolume by remember { mutableFloatStateOf(state.volume) }
+                val displayedVolume = if (isDraggingVolume) dragVolume else state.volume
+                val volumePercent = (displayedVolume * 100f).roundToInt().coerceIn(0, 100)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2113,24 +2116,37 @@ fun WebExpandedPlayerOverlay(
                 ) {
                     IconButton(onClick = { viewModel.toggleMute() }, modifier = Modifier.size(34.dp)) {
                         Icon(
-                            imageVector = if (state.volume <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            imageVector = if (displayedVolume <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                             contentDescription = "Mute volume",
-                            tint = if (state.volume <= 0.01f) Color(0xFFE2877E) else overlayMuted,
+                            tint = if (displayedVolume <= 0.01f) Color(0xFFE2877E) else overlayMuted,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                     Slider(
-                        value = state.volume,
-                        onValueChange = { viewModel.setVolume(it) },
+                        value = displayedVolume,
+                        onValueChange = { next ->
+                            isDraggingVolume = true
+                            dragVolume = next
+                            viewModel.setVolume(next, persist = false)
+                        },
+                        onValueChangeFinished = {
+                            viewModel.setVolume(dragVolume, persist = true)
+                            isDraggingVolume = false
+                        },
                         modifier = Modifier.weight(1f),
                         colors = trackColors,
                         thumb = {
                             Box(
-                                modifier = Modifier
-                                    .size(13.dp)
-                                    .clip(CircleShape)
-                                    .background(LowkeyLime)
-                            )
+                                modifier = Modifier.size(18.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .clip(CircleShape)
+                                        .background(LowkeyLime)
+                                )
+                            }
                         },
                         track = { sliderState ->
                             SliderDefaults.Track(
@@ -2144,11 +2160,17 @@ fun WebExpandedPlayerOverlay(
                         }
                     )
                     Text(
-                        text = "${(state.volume * 100).toInt()}%",
+                        text = "$volumePercent%",
                         color = overlayMuted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.width(36.dp)
+                        style = TextStyle(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.width(44.dp)
                     )
                 }
             }

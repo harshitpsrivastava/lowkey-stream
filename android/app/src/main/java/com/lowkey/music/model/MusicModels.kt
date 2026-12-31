@@ -836,7 +836,7 @@ object AppTutorialCatalog {
             title = "Welcome to Lowkey",
             subtitle = "Your ad-light music player combining YouTube & open-audio catalogs.",
             highlights = listOf(
-                "Time-aware greeting & playlists tailored to your region and era.",
+                "Time-aware greeting & playlists tailored to your region and era, with a compact top-bar search icon (v1.4.1).",
                 "For Your Searches builds a single-song playlist automatically from what you search.",
                 "Long-press any playlist card anytime to reveal the quick delete (×) option."
             )
@@ -844,53 +844,56 @@ object AppTutorialCatalog {
         AppTutorialStep(
             id = "search",
             destination = TutorialDestination.SEARCH,
-            title = "Unified Multi-Source Search",
-            subtitle = "Find full tracks across YouTube, Spotube, and open-audio sources in one list.",
+            title = "Unified Search & Inline Voice",
+            subtitle = "Find full tracks by typing or voice across YouTube, Spotube, and open audio.",
             highlights = listOf(
-                "Use the platform dropdown to switch between All, YouTube, Spotube, Audius, Archive, Open Radio, or MusicBrainz.",
+                "Tap the mic inside the search bar for popup-free inline voice search with live “Listening…” and instant typing fallback on errors (v1.4.1).",
+                "Use the platform dropdown (YouTube & Spotube first) — cluttered Discover, Catalog & Podcasts feeds are removed (v1.4.0).",
                 "Keep Restriction-free ON for uninterrupted in-player streaming, or turn it OFF to open blocked tracks in Shield Browser."
             )
         ),
         AppTutorialStep(
             id = "library",
             destination = TutorialDestination.LIBRARY,
-            title = "Library & Custom Mixes",
-            subtitle = "Create personal mood playlists with live 2×2 artwork collages.",
+            title = "Library & Editable Mixes",
+            subtitle = "Create and customize YouTube Music or open-audio playlists with live 2×2 collages.",
             highlights = listOf(
-                "Tap + New Playlist to create custom mixes by mood or artist query.",
+                "Tap + New Playlist to create custom mixes by mood, artist query, or YouTube Music source mode (v1.4.0).",
+                "Edit saved playlists anytime to rename them, change moods, or update the tracks inside.",
                 "Add direct HTTPS artist audio links to stream cleanly inside the shared queue."
             )
         ),
         AppTutorialStep(
             id = "local",
             destination = TutorialDestination.LOCAL,
-            title = "Local & Offline Playback",
-            subtitle = "Keep favorites ready even when you are offline.",
+            title = "Local Folders & Offline Playback",
+            subtitle = "Link whole music folders and keep favorites ready offline.",
             highlights = listOf(
+                "Tap Add folder to link a music folder from your phone storage and fetch audio tracks automatically (v1.4.0).",
                 "Download eligible open-audio tracks directly into Local for offline listening.",
-                "Pick audio files from your phone storage and mix them into any play queue."
+                "Pick individual audio files anytime and mix them into any play queue."
             )
         ),
         AppTutorialStep(
             id = "player",
             destination = TutorialDestination.PLAYER,
-            title = "Zero-Gap Player & Gestures",
-            subtitle = "One unified player for YouTube video, audio-only mode, and open audio.",
+            title = "Zero-Gap Player, Queue & Gestures",
+            subtitle = "Smooth crossfades, Repeat All playback, wobble-free volume, and live queue editing.",
             highlights = listOf(
-                "Swipe up on the mini-player to expand; swipe down to minimize.",
-                "Tap the Camera icon in the top bar to switch between live Video and Thumbnail-only saver mode.",
-                "Pressing Home or Back keeps audio playing in the background with notification controls, and your queue is saved on exit."
+                "Enjoy smooth track-to-track crossfades, reliable Repeat All transitions, and a steady volume slider with tabular percentages (v1.4.1).",
+                "Drag the = handle to reorder songs, tap × to remove, rename your queue, or tap + Add inside the player (v1.4.0).",
+                "Swipe up/down to expand or minimize, toggle Video vs. Album Art focus, and keep playing in the background with saved queue state."
             )
         ),
         AppTutorialStep(
             id = "settings",
             destination = TutorialDestination.SETTINGS,
-            title = "Lowkey Shield, Themes & Updates",
-            subtitle = "Customize protection, look, search providers, and in-app updates.",
+            title = "Audio EQ, Shield & Storage",
+            subtitle = "Tune sound quality, privacy shields, themes, updates, and cache cleanup.",
             highlights = listOf(
-                "Lowkey Shield runs 5 protection layers including uBlock host filtering, YouTube ad-pruning, and SponsorBlock non-music skip.",
-                "Choose from 6 dark & light themes, toggle individual search platforms, and check GitHub releases directly in App Updates.",
-                "You can replay this guide anytime from your Profile card in Settings."
+                "Open Audio Quality & EQ for Balanced, Warm Bass, Vocal Clear, or Flat profiles with anti-distortion headroom, plus Prefer Open-Audio Gapless Engine (v1.4.0).",
+                "Storage & cache auto-deletes downloaded update APKs after install (keeping playlists & offline songs safe) and includes a one-tap Clear button (v1.4.1).",
+                "Lowkey Shield runs 5 privacy layers alongside 6 dark & light themes, GitHub App Updates, and Replay Tutorial in your Profile card."
             )
         )
     )

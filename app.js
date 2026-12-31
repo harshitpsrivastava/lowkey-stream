@@ -10,7 +10,7 @@ import {
   baseGlobalTracks,
   baseGlobalPlaylists,
   regionalPresetCatalog
-} from "./src/config.js?v=119";
+} from "./src/config.js?v=120";
 import {
   escapeHtml,
   formatDuration,
@@ -40,7 +40,7 @@ import {
   extractAlbumOrMovieFromTitle,
   isSameSongVariant,
   interleaveSearchMixTail
-} from "./src/utils.js?v=119";
+} from "./src/utils.js?v=120";
 import {
   fetchAudiusJson,
   searchAudiusTracks,
@@ -52,7 +52,7 @@ import {
   searchOpenRadioStations,
   searchMusicBrainzTracks,
   searchYoutubeViaPublicMirrors
-} from "./src/providers.js?v=119";
+} from "./src/providers.js?v=120";
 
 function buildRegionScopedPlaylists(preset, selectedStyles, eraId) {
   const eraDisplay = eraId === "90s" ? "90s" : (eraId === "2000s" ? "2000s" : (eraId === "modern" ? "Latest" : ""));
@@ -664,6 +664,7 @@ const youtubeHomeRecommendations = document.querySelector("#youtube-home-recomme
 const youtubeHomeStatus = document.querySelector("#youtube-home-status");
 const headerSearchEl = document.querySelector("#header-search");
 const clearSearchButton = document.querySelector("#clear-search-button");
+const voiceSearchButton = document.querySelector("#voice-search-button");
 const searchPlatformFilter = document.querySelector("#search-platform-filter");
 const mobileSearchPlatformFilter = document.querySelector("#mobile-search-platform-filter");
 const youtubeEmbedFilterPill = document.querySelector("#youtube-embed-filter-pill");
@@ -1913,7 +1914,9 @@ function handleYoutubePlayerState(event) {
   } else if (event.data === states.PAUSED || event.data === states.ENDED || event.data === states.CUED) {
     clearYoutubeStallTimer();
     stopPlaybackProgressUpdates();
-    updatePlayButton(false);
+    if (!(event.data === states.ENDED && currentSource === "youtube" && repeatMode !== "off")) {
+      updatePlayButton(false);
+    }
     updatePlayerProgress();
   } else {
     if (event.data === states.BUFFERING) {
@@ -5179,6 +5182,98 @@ searchInput.addEventListener("keydown", (event) => {
 
 clearSearchButton.addEventListener("click", clearGlobalSearch);
 searchClearAllButton.addEventListener("click", clearGlobalSearch);
+
+const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (voiceSearchButton && SpeechRecognitionCtor) {
+  let activeRecognition = null;
+  const defaultSearchPlaceholder = searchInput.placeholder;
+  const searchBox = searchInput.closest(".search-box");
+  const clearInlineVoiceError = () => {
+    if (!searchBox?.classList.contains("is-voice-error")) return;
+    searchBox.classList.remove("is-voice-error");
+    searchInput.placeholder = defaultSearchPlaceholder;
+  };
+  searchInput.addEventListener("input", clearInlineVoiceError);
+  voiceSearchButton.hidden = false;
+  voiceSearchButton.addEventListener("click", () => {
+    if (activeRecognition) {
+      try { activeRecognition.stop(); } catch {}
+      return;
+    }
+    if (playing) {
+      setPlaying(false);
+    }
+    const recognition = new SpeechRecognitionCtor();
+    recognition.lang = navigator.language || "en-US";
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    let voiceHadResult = false;
+    let voiceErrorMessage = "";
+    activeRecognition = recognition;
+    searchInput.value = "";
+    searchInput.placeholder = "Listening…";
+    searchInput.readOnly = true;
+    searchBox?.classList.remove("is-voice-error");
+    searchBox?.classList.add("is-voice-listening");
+    clearSearchButton.hidden = true;
+    voiceSearchButton.classList.add("is-listening");
+    voiceSearchButton.setAttribute("aria-pressed", "true");
+    voiceSearchButton.title = "Listening… click to stop";
+
+    recognition.onresult = (event) => {
+      let interim = "";
+      let finalText = "";
+      for (let i = event.resultIndex || 0; i < (event.results?.length || 0); i += 1) {
+        const res = event.results[i];
+        const piece = String(res?.[0]?.transcript || "").trim();
+        if (!piece) continue;
+        if (res.isFinal) finalText += `${piece} `;
+        else interim += `${piece} `;
+      }
+      const combined = `${finalText}${interim}`.trim();
+      if (!combined) return;
+      voiceHadResult = true;
+      searchInput.value = combined;
+      clearSearchButton.hidden = false;
+      if (finalText.trim()) {
+        void executeGlobalSearch(finalText.trim());
+      }
+    };
+    recognition.onerror = (event) => {
+      const code = event?.error || "";
+      if (code === "no-speech") {
+        voiceErrorMessage = "No speech heard · type or mic";
+      } else if (code === "network") {
+        voiceErrorMessage = "Network error · type or retry";
+      } else if (code === "not-allowed" || code === "service-not-allowed") {
+        voiceErrorMessage = "Allow mic or type to search";
+      } else if (code && code !== "aborted") {
+        voiceErrorMessage = "Voice unavailable · type here";
+      }
+    };
+    recognition.onend = () => {
+      activeRecognition = null;
+      searchInput.readOnly = false;
+      searchBox?.classList.remove("is-voice-listening");
+      voiceSearchButton.classList.remove("is-listening");
+      voiceSearchButton.setAttribute("aria-pressed", "false");
+      voiceSearchButton.title = "Search by voice";
+      if (!voiceHadResult) {
+        searchInput.placeholder = voiceErrorMessage || "Didn't catch that · type or mic";
+        searchBox?.classList.add("is-voice-error");
+      } else {
+        searchInput.placeholder = defaultSearchPlaceholder;
+        searchBox?.classList.remove("is-voice-error");
+      }
+    };
+    try {
+      recognition.start();
+    } catch {
+      voiceErrorMessage = "Voice unavailable · type here";
+      recognition.onend();
+    }
+  });
+}
 
 function selectOrFilterSearchPlatform(platform) {
   syncSearchPlatformFilterUi(platform);

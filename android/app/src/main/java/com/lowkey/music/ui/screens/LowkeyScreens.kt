@@ -26,6 +26,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.lowkey.music.data.SponsorBlockRepository
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -71,12 +72,15 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
@@ -86,6 +90,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Shuffle
@@ -129,6 +134,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -157,6 +163,7 @@ import com.lowkey.music.model.SearchFilterCatalog
 import com.lowkey.music.model.SearchPlatformId
 import com.lowkey.music.model.UnifiedSearchEntry
 import com.lowkey.music.model.YouTubeItem
+import com.lowkey.music.data.AppStorageCleaner
 import com.lowkey.music.playback.AudioSoundProfile
 import com.lowkey.music.playback.LowkeyAudioEffects
 import com.lowkey.music.ui.LowkeyUiState
@@ -174,6 +181,8 @@ import com.lowkey.music.ui.theme.LowkeyOnAccent
 import com.lowkey.music.ui.theme.LowkeySurface
 import com.lowkey.music.ui.theme.LowkeyText
 import com.lowkey.music.ui.theme.lowkeyThemeOptions
+import com.lowkey.music.voice.VoiceSearchPhase
+import com.lowkey.music.voice.VoiceSearchState
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -187,11 +196,21 @@ fun LowkeyAppScreen(
     viewModel: LowkeyViewModel,
     onRequestNotificationPermission: () -> Unit,
     onPickLocalAudio: () -> Unit = {},
-    onPickLocalFolder: () -> Unit = {}
+    onPickLocalFolder: () -> Unit = {},
+    voiceSearchState: VoiceSearchState = VoiceSearchState(),
+    onStartVoiceSearch: () -> Unit = {},
+    onCancelVoiceSearch: () -> Unit = {},
+    onSystemVoiceFallback: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var miniCoverRect by remember { mutableStateOf<Rect?>(null) }
+
+    LaunchedEffect(state.activeTab) {
+        if (state.activeTab != MainTab.SEARCH && voiceSearchState.phase != VoiceSearchPhase.IDLE) {
+            onCancelVoiceSearch()
+        }
+    }
 
     BackHandler(enabled = state.unifiedIsPlaying) {
         context.findActivity()?.moveTaskToBack(true)
@@ -315,7 +334,14 @@ fun LowkeyAppScreen(
                 tabStateHolder.SaveableStateProvider(state.activeTab) {
                     when (state.activeTab) {
                         MainTab.HOME -> HomeTab(state, viewModel)
-                        MainTab.SEARCH -> SearchTab(state, viewModel)
+                        MainTab.SEARCH -> SearchTab(
+                            state = state,
+                            viewModel = viewModel,
+                            voiceSearchState = voiceSearchState,
+                            onStartVoiceSearch = onStartVoiceSearch,
+                            onCancelVoiceSearch = onCancelVoiceSearch,
+                            onSystemVoiceFallback = onSystemVoiceFallback
+                        )
                         MainTab.LIBRARY -> LibraryTab(state, viewModel)
                         MainTab.LOCAL -> LocalTab(state, viewModel, onPickLocalAudio, onPickLocalFolder)
                         MainTab.SETTINGS -> SettingsTab(state, viewModel, onRequestNotificationPermission)
@@ -959,8 +985,33 @@ private fun HomeTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
+private fun SearchTab(
+    state: LowkeyUiState,
+    viewModel: LowkeyViewModel,
+    voiceSearchState: VoiceSearchState = VoiceSearchState(),
+    onStartVoiceSearch: () -> Unit = {},
+    onCancelVoiceSearch: () -> Unit = {},
+    onSystemVoiceFallback: () -> Unit = {}
+) {
     var query by remember(state.searchQuery) { mutableStateOf(state.searchQuery) }
+    val isListening = voiceSearchState.phase == VoiceSearchPhase.LISTENING
+    val isProcessingVoice = voiceSearchState.phase == VoiceSearchPhase.PROCESSING
+    val isVoiceError = voiceSearchState.phase == VoiceSearchPhase.ERROR
+    val isVoiceHighlighted = voiceSearchState.isActive || isVoiceError
+    val displayQuery = when {
+        voiceSearchState.isActive -> voiceSearchState.partialTranscript
+        isVoiceError -> ""
+        else -> query
+    }
+    val micPulseScale by animateFloatAsState(
+        targetValue = if (isListening) 1f + (voiceSearchState.rmsLevel * 0.24f) else 1f,
+        animationSpec = tween(durationMillis = 90),
+        label = "voice_mic_pulse"
+    )
+    val barLevel = if (isListening) voiceSearchState.rmsLevel.coerceIn(0.15f, 1f) else 0.15f
+    val bar1 by animateFloatAsState(barLevel * 0.65f + 0.2f, tween(90), label = "search_bar1")
+    val bar2 by animateFloatAsState(barLevel * 0.95f + 0.1f, tween(90), label = "search_bar2")
+    val bar3 by animateFloatAsState(barLevel * 0.55f + 0.25f, tween(90), label = "search_bar3")
     val suggestedTags = remember(state.recentSearches) {
         (state.recentSearches + listOf("lofi", "arijit singh", "2000s bollywood", "acoustic", "late night"))
             .distinct()
@@ -974,26 +1025,77 @@ private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
     ) {
         item {
             OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
+                value = displayQuery,
+                onValueChange = { next ->
+                    if (isVoiceError) {
+                        onCancelVoiceSearch()
+                        query = next
+                    } else if (!voiceSearchState.isActive) {
+                        query = next
+                    }
+                },
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
-                placeholder = { Text("Search songs, artists, playlists, YouTube…", color = LowkeyMuted, fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = LowkeyMuted) },
+                placeholder = {
+                    Text(
+                        text = when (voiceSearchState.phase) {
+                            VoiceSearchPhase.LISTENING -> "Listening…"
+                            VoiceSearchPhase.PROCESSING -> "Finding your song…"
+                            VoiceSearchPhase.ERROR -> voiceSearchState.errorMessage
+                                ?.takeIf { it.isNotBlank() }
+                                ?: "Didn't catch that · type or mic"
+                            VoiceSearchPhase.IDLE -> "Search songs, artists, YouTube…"
+                        },
+                        color = if (isVoiceHighlighted) LowkeyLime else LowkeyMuted,
+                        fontSize = 13.sp,
+                        fontWeight = if (isVoiceHighlighted) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = {
+                    if (isListening) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.height(18.dp)
+                        ) {
+                            listOf(bar1, bar2, bar3).forEach { frac ->
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height((18f * frac.coerceIn(0.2f, 1f)).dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(LowkeyLime)
+                                )
+                            }
+                        }
+                    } else if (isProcessingVoice) {
+                        Icon(Icons.Filled.Mic, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                    } else if (isVoiceError) {
+                        Icon(Icons.Filled.MicOff, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                    } else {
+                        Icon(Icons.Filled.Search, contentDescription = null, tint = LowkeyMuted)
+                    }
+                },
                 singleLine = true,
+                readOnly = voiceSearchState.isActive,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { viewModel.searchAll(query) }),
+                keyboardActions = KeyboardActions(onSearch = {
+                    if (isVoiceHighlighted) onCancelVoiceSearch()
+                    viewModel.searchAll(displayQuery)
+                }),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = LowkeyLime,
-                    unfocusedBorderColor = LowkeyLine,
-                    focusedContainerColor = LowkeySurface,
-                    unfocusedContainerColor = LowkeySurface,
+                    unfocusedBorderColor = if (isVoiceHighlighted) LowkeyLime.copy(alpha = 0.78f) else LowkeyLine,
+                    focusedContainerColor = if (isVoiceHighlighted) LowkeyLime.copy(alpha = 0.10f) else LowkeySurface,
+                    unfocusedContainerColor = if (isVoiceHighlighted) LowkeyLime.copy(alpha = 0.10f) else LowkeySurface,
                     focusedTextColor = LowkeyText,
                     unfocusedTextColor = LowkeyText
                 ),
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (query.isNotEmpty()) {
+                        if (displayQuery.isNotEmpty() && !voiceSearchState.isActive) {
                             IconButton(onClick = {
                                 query = ""
                                 viewModel.clearSearch()
@@ -1001,8 +1103,41 @@ private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                                 Icon(Icons.Filled.Close, contentDescription = "Clear text", tint = LowkeyMuted)
                             }
                         }
-                        IconButton(onClick = { viewModel.searchAll(query) }) {
-                            Icon(Icons.Filled.Search, contentDescription = "Search", tint = LowkeyLime)
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp)) {
+                            if (isListening) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .scale(micPulseScale)
+                                        .clip(CircleShape)
+                                        .background(LowkeyLime.copy(alpha = 0.24f))
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isListening) LowkeyLime else if (isProcessingVoice || isVoiceError) LowkeyCard else Color.Transparent,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clickable(onClick = onStartVoiceSearch)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                                        contentDescription = if (isListening) "Stop listening" else if (isVoiceError) "Retry voice search" else "Voice search",
+                                        tint = if (isListening) LowkeyOnAccent else if (isProcessingVoice || isVoiceError) LowkeyLime else LowkeyText,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (isVoiceHighlighted) {
+                            IconButton(onClick = onCancelVoiceSearch) {
+                                Icon(Icons.Filled.Close, contentDescription = "Cancel voice search", tint = LowkeyMuted)
+                            }
+                        } else {
+                            IconButton(onClick = { viewModel.searchAll(displayQuery) }) {
+                                Icon(Icons.Filled.Search, contentDescription = "Search", tint = LowkeyLime)
+                            }
                         }
                     }
                 }
@@ -1047,7 +1182,7 @@ private fun SearchTab(state: LowkeyUiState, viewModel: LowkeyViewModel) {
                         val emptyText = if (state.searchQuery.length >= 2) {
                             "No results in ${SearchFilterCatalog.labelFor(state.selectedSearchPlatform)} for “${state.searchQuery}”. Try “All platforms” or another search."
                         } else {
-                            "Type a song, artist, radio station, podcast, or YouTube track above — or pick a quick tag:"
+                            "Type a song, artist, radio station, or YouTube track above — or pick a quick tag:"
                         }
                         Text(
                             text = emptyText,
@@ -1596,6 +1731,9 @@ private fun SettingsTab(
     var shieldExpanded by remember { mutableStateOf(false) }
     var audioQualityExpanded by remember { mutableStateOf(false) }
     var updatesExpanded by remember { mutableStateOf(state.githubUpdateInfo?.updateAvailable == true) }
+    LaunchedEffect(Unit) {
+        viewModel.refreshCacheUsage()
+    }
     LaunchedEffect(state.githubUpdateInfo?.updateAvailable) {
         if (state.githubUpdateInfo?.updateAvailable == true) {
             updatesExpanded = true
@@ -2185,6 +2323,74 @@ private fun SettingsTab(
         }
 
         item {
+            val usage = state.cacheUsageSummary
+            val subtitle = when {
+                state.isClearingCache -> "Clearing cached audio, artwork & update APKs…"
+                usage == null -> "Measuring cache usage…"
+                else -> buildString {
+                    append("${AppStorageCleaner.formatStorageSize(usage.totalBytes)} cached")
+                    val parts = buildList {
+                        if (usage.audioCacheBytes > 0L) add("Audio ${AppStorageCleaner.formatStorageSize(usage.audioCacheBytes)}")
+                        if (usage.imageCacheBytes > 0L) add("Images ${AppStorageCleaner.formatStorageSize(usage.imageCacheBytes)}")
+                        if (usage.webViewCacheBytes > 0L) add("WebView ${AppStorageCleaner.formatStorageSize(usage.webViewCacheBytes)}")
+                        if (usage.updateApksBytes > 0L) add("Updates ${AppStorageCleaner.formatStorageSize(usage.updateApksBytes)}")
+                    }
+                    if (parts.isNotEmpty()) {
+                        append(" · ")
+                        append(parts.joinToString(" · "))
+                    }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = LowkeySurface,
+                border = BorderStroke(1.dp, LowkeyLine),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = LowkeyCard,
+                        border = BorderStroke(1.dp, LowkeyLine),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Storage, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Storage & cache", color = LowkeyText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(subtitle, color = LowkeyMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = "Update APKs auto-delete after install. Playlists & offline downloads stay safe.",
+                            color = LowkeyMuted,
+                            fontSize = 10.sp
+                        )
+                    }
+                    Button(
+                        onClick = { viewModel.clearAppCache() },
+                        enabled = !state.isClearingCache && (usage?.totalBytes ?: 0L) > 0L,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LowkeyCard,
+                            contentColor = LowkeyText
+                        )
+                    ) {
+                        Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (state.isClearingCache) "Clearing…" else "Clear", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        item {
             WebSettingsAccordionCard(
                 eyebrow = "BACKGROUND & COMPANION",
                 title = "Notifications & PC Server (Optional)",
@@ -2443,24 +2649,25 @@ private fun UnifiedYouTubeWebViewStage(
         val prewarmedWv = if (deckCount > 1) deckRefs[otherSlot] else null
         if (prewarmedWv != null && deckVideoIds[otherSlot] == video.videoId) {
             Log.d("LowkeyYT", "Pre-warm HIT deck=$otherSlot vid=${video.videoId}")
-            // 0 ms track switch: mute/pause old slot, promote shadow slot with smooth fade-in.
+            // Smooth ~200 ms crossfade handoff: fade out Deck A while promoting warmed Deck B.
             curWv.evaluateJavascript(
-                "window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(true); window.__lowkeyControl && window.__lowkeyControl('pause');",
+                "window.__lowkeyFadeOutAndPause ? window.__lowkeyFadeOutAndPause(180) : (window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(true));",
                 null
             )
             activeSlot = otherSlot
             val seekJs = if (startSeconds > 0) "window.__lowkeyControl && window.__lowkeyControl('seek', $startSeconds);" else ""
-            val playCmd = if (autoPlay) "play" else "pause"
+            val playCmd = if (autoPlay) "play_smooth" else "pause"
             val sponsorJs = shadowSponsorCache
                 ?.takeIf { it.first == video.videoId && latestConfig.shieldsEnabled && latestConfig.skipSponsorSegments }
                 ?.second
                 ?.let { "window.__lowkeySetSkipSegments && window.__lowkeySetSkipSegments($it);" }
                 .orEmpty()
             val promoteJs = """
+                window.__lowkeyResetEnded && window.__lowkeyResetEnded();
                 $seekJs
                 $sponsorJs
                 window.__lowkeySetAudioOnly && window.__lowkeySetAudioOnly(${!latestVideoEnabled});
-                window.__lowkeyControl && window.__lowkeyControl('volume', $latestVolume);
+                window.__lowkeyTargetVolume = $latestVolume;
                 window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(${!autoPlay});
                 window.__lowkeyControl && window.__lowkeyControl('$playCmd');
             """.trimIndent()
@@ -2487,7 +2694,7 @@ private fun UnifiedYouTubeWebViewStage(
         if (deckCount < 2) return@LaunchedEffect
         val targetNext = nextPreloadVideo ?: return@LaunchedEffect
         if (targetNext.videoId == video.videoId) return@LaunchedEffect
-        delay(3_000L)
+        delay(1_200L)
         val shadowSlot = 1 - activeSlot
         val shadowWv = deckRefs[shadowSlot] ?: return@LaunchedEffect
         if (deckVideoIds[shadowSlot] != targetNext.videoId) {
