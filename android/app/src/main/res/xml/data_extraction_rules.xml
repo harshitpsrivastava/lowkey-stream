@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <!-- Exclude cache directories and transient storage-cleanup prefs.
+         Keep lowkey_native_prefs.xml (profile/settings) and lowkey_state_snapshots.xml
+         (saved playlists, local folders, customizations; also contains playback snapshots
+         because Android backup rules exclude at file granularity, not per-key). -->
+    <cloud-backup>
+        <exclude domain="root" path="cache/" />
+        <exclude domain="file" path="lowkey_media_cache/" />
+        <exclude domain="file" path="lowkey_offline/" />
+        <exclude domain="sharedpref" path="lowkey_storage_prefs.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="cache/" />
+        <exclude domain="file" path="lowkey_media_cache/" />
+        <exclude domain="file" path="lowkey_offline/" />
+        <exclude domain="sharedpref" path="lowkey_storage_prefs.xml" />
+    </device-transfer>
+</data-extraction-rules>

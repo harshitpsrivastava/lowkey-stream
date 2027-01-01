@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.util.Log
 import com.lowkey.music.model.EraStyle
 import com.lowkey.music.model.PlaylistMix
 import com.lowkey.music.model.SearchPlatformId
@@ -23,6 +24,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 data class SongSeedInfo(
@@ -162,8 +164,9 @@ class SpotubeRepository(private val context: Context) {
                 }
             } catch (sec: SecurityException) {
                 if (depth == 0) throw sec
-            } catch (_: Exception) {
+            } catch (err: Exception) {
                 // Skip unreadable subdirectories without aborting the entire folder scan.
+                Log.w("LowkeyRepo", "Skipping unreadable SAF folder during scan (depth=$depth)", err)
             }
         }
         tracks.sortedBy { it.title.lowercase() }
@@ -1168,35 +1171,6 @@ class SpotubeRepository(private val context: Context) {
         }
     }
 
-    private fun searchPodcasts(query: String, storeCode: String, limit: Int): List<TrackItem> {
-        val country = if (storeCode.isNotBlank()) "&country=${encode(storeCode)}" else ""
-        val raw = httpGetJson("https://itunes.apple.com/search?term=${encode(query)}&media=podcast&entity=podcastEpisode&limit=$limit$country", 5_000)
-        val results = JSONObject(raw).optJSONArray("results") ?: return emptyList()
-        return buildList {
-            for (i in 0 until results.length()) {
-                val item = results.optJSONObject(i) ?: continue
-                val episodeUrl = item.optString("episodeUrl", "")
-                if (!episodeUrl.startsWith("https://")) continue
-                val ms = item.optLong("trackTimeMillis", 0L)
-                val art = item.optString("artworkUrl600").ifBlank { item.optString("artworkUrl160") }.ifBlank { null }
-                add(
-                    TrackItem(
-                        id = "podcast-${item.optLong("trackId", i.toLong())}",
-                        title = item.optString("trackName", "Podcast Episode"),
-                        artist = item.optString("collectionName", "Open Podcast"),
-                        album = "Open Podcasts",
-                        durationText = formatSec((ms / 1000L).toInt()),
-                        streamUrl = episodeUrl,
-                        artworkUrl = art,
-                        provider = "Podcast",
-                        providerId = "podcasts",
-                        sourceUrl = item.optString("trackViewUrl", episodeUrl)
-                    )
-                )
-            }
-        }
-    }
-
     private suspend fun searchMusicBrainz(query: String, limit: Int): List<TrackItem> = coroutineScope {
         val raw = httpGetJson("https://musicbrainz.org/ws/2/recording/?query=${encode(query)}&fmt=json&limit=$limit", 4_500)
         val recordings = JSONObject(raw).optJSONArray("recordings") ?: return@coroutineScope emptyList()
@@ -1260,8 +1234,8 @@ class SpotubeRepository(private val context: Context) {
     suspend fun downloadTrackOffline(track: TrackItem): TrackItem = withContext(Dispatchers.IO) {
         val parsed = runCatching { java.net.URI(track.streamUrl.trim()) }.getOrNull()
         val scheme = parsed?.scheme?.lowercase().orEmpty()
-        if ((scheme != "https" && scheme != "http") || !parsed?.userInfo.isNullOrBlank() || parsed?.host.isNullOrBlank()) {
-            throw IllegalArgumentException("Track stream is not an eligible remote audio URL.")
+        if (scheme != "https" || !parsed?.userInfo.isNullOrBlank() || parsed?.host.isNullOrBlank()) {
+            throw IllegalArgumentException("Track stream is not an eligible HTTPS remote audio URL.")
         }
         val dir = File(context.filesDir, "lowkey_offline").apply { mkdirs() }
         val safeName = track.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "track" } + ".audio"
@@ -1314,7 +1288,7 @@ class SpotubeRepository(private val context: Context) {
         if (totalSec <= 0) return "--:--"
         val m = totalSec / 60
         val s = totalSec % 60
-        return "%d:%02d".format(m, s)
+        return String.format(Locale.US, "%d:%02d", m, s)
     }
 
     /** Synchronous zero-latency lookup against cached/local/offline tracks for Hybrid Gapless mode. */

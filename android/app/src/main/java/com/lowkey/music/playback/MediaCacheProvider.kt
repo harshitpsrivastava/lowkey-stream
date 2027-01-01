@@ -49,7 +49,7 @@ object MediaCacheProvider {
         val appContext = context.applicationContext
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("LowkeyMusicAndroid/1.0 (Media3)")
-            .setAllowCrossProtocolRedirects(true)
+            .setAllowCrossProtocolRedirects(false)
             .setConnectTimeoutMs(12_000)
             .setReadTimeoutMs(15_000)
 

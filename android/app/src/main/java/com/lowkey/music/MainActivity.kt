@@ -29,6 +29,17 @@ class MainActivity : ComponentActivity() {
     private val viewModel: LowkeyViewModel by viewModels()
     private var voiceSearchState by mutableStateOf(VoiceSearchState())
     private lateinit var voiceSearchController: VoiceSearchController
+    private var expectingInAppResult = false
+
+    private inline fun launchInAppPicker(action: () -> Unit) {
+        expectingInAppResult = true
+        try {
+            action()
+        } catch (err: Exception) {
+            expectingInAppResult = false
+            throw err
+        }
+    }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -98,6 +109,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val exportPlaylistsLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) viewModel.exportPlaylistsToUri(uri)
+    }
+
+    private val importPlaylistsLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) viewModel.importPlaylistsFromUri(uri)
+    }
+
     private fun hasSystemVoicePrompt(): Boolean {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         return intent.resolveActivity(packageManager) != null
@@ -111,7 +134,7 @@ class MainActivity : ComponentActivity() {
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak a song, artist, or playlist")
         }
         try {
-            systemVoiceLauncher.launch(intent)
+            launchInAppPicker { systemVoiceLauncher.launch(intent) }
         } catch (_: ActivityNotFoundException) {
             viewModel.reportStatusMessage("Voice search is not available on this device.")
         }
@@ -163,8 +186,10 @@ class MainActivity : ComponentActivity() {
                     state = state,
                     viewModel = viewModel,
                     onRequestNotificationPermission = { requestNotificationPermissionIfNeeded(forcePrompt = true) },
-                    onPickLocalAudio = { localAudioPicker.launch(arrayOf("audio/*")) },
-                    onPickLocalFolder = { localFolderPicker.launch(null) },
+                    onPickLocalAudio = { launchInAppPicker { localAudioPicker.launch(arrayOf("audio/*")) } },
+                    onPickLocalFolder = { launchInAppPicker { localFolderPicker.launch(null) } },
+                    onExportPlaylists = { launchInAppPicker { exportPlaylistsLauncher.launch("lowkey-playlists.json") } },
+                    onImportPlaylists = { launchInAppPicker { importPlaylistsLauncher.launch(arrayOf("application/json", "text/plain")) } },
                     voiceSearchState = voiceSearchState,
                     onStartVoiceSearch = { handleVoiceSearchToggle() },
                     onCancelVoiceSearch = { voiceSearchController.cancel() }
@@ -173,8 +198,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.onAppStarted()
+    }
+
     override fun onResume() {
         super.onResume()
+        expectingInAppResult = false
         viewModel.refreshGreetingFromPhoneClock()
         viewModel.retryPendingUpdateInstallIfPermitted()
         viewModel.runStartupStorageMaintenance()
@@ -182,6 +213,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        // Re-show the notice when returning from background, not on config changes or in-app pickers.
+        viewModel.onAppStopped(isChangingConfigurations || expectingInAppResult)
         // Release the microphone immediately when app goes to background.
         if (::voiceSearchController.isInitialized) {
             voiceSearchController.cancel()

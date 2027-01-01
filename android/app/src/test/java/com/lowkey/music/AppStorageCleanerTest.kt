@@ -123,4 +123,56 @@ class AppStorageCleanerTest {
         assertEquals("1 KB", AppStorageCleaner.formatStorageSize(1024L))
         assertEquals("2.5 MB", AppStorageCleaner.formatStorageSize((2.5 * 1024 * 1024).toLong()))
     }
+
+    @Test
+    fun dirSizeBytesReturnsZeroSafelyWhenFileThrowsDuringInspection() {
+        val throwingRoot = object : File("virtual_cache_root") {
+            override fun exists(): Boolean = throw SecurityException("evicted concurrently")
+        }
+        val throwingChild = object : File(tempDir.newFolder("evicting"), "gone.bin") {
+            override fun isFile(): Boolean = true
+            override fun length(): Long = throw SecurityException("race condition")
+        }
+        assertEquals(0L, AppStorageCleaner.dirSizeBytes(null))
+        assertEquals(0L, AppStorageCleaner.dirSizeBytes(throwingRoot))
+        assertEquals(0L, AppStorageCleaner.dirSizeBytes(throwingChild))
+    }
+
+    @Test
+    fun clearDisposableCacheDirsRespectsIncludeWebViewAndImageFlags() {
+        val cacheDir = tempDir.newFolder("cache")
+        val filesDir = tempDir.newFolder("files")
+        val imageCache = File(cacheDir, AppStorageCleaner.IMAGE_CACHE_DIR_NAME).apply { mkdirs() }
+        val webViewCache = File(cacheDir, AppStorageCleaner.WEBVIEW_CACHE_DIR_NAME).apply { mkdirs() }
+        val crashReports = File(cacheDir, AppStorageCleaner.CRASH_REPORTS_DIR_NAME).apply { mkdirs() }
+        val legacyMedia = File(filesDir, AppStorageCleaner.MEDIA_CACHE_DIR_NAME).apply { mkdirs() }
+        val offlineDir = File(filesDir, "lowkey_offline").apply { mkdirs() }
+        File(imageCache, "thumb.jpg").writeBytes(ByteArray(64))
+        File(webViewCache, "entry.dat").writeBytes(ByteArray(64))
+        File(crashReports, "dump.txt").writeBytes(ByteArray(32))
+        File(legacyMedia, "old.mp3").writeBytes(ByteArray(128))
+        val offlineSong = File(offlineDir, "keep.mp3").apply { writeBytes(ByteArray(256)) }
+
+        AppStorageCleaner.clearDisposableCacheDirsInRoots(
+            cacheDir = cacheDir,
+            filesDir = filesDir,
+            includeImageCacheDir = false,
+            includeWebViewCacheDir = false
+        )
+        assertTrue(imageCache.exists())
+        assertTrue(webViewCache.exists())
+        assertFalse(crashReports.exists())
+        assertFalse(legacyMedia.exists())
+        assertTrue(offlineSong.exists())
+
+        AppStorageCleaner.clearDisposableCacheDirsInRoots(
+            cacheDir = cacheDir,
+            filesDir = filesDir,
+            includeImageCacheDir = true,
+            includeWebViewCacheDir = true
+        )
+        assertFalse(imageCache.exists())
+        assertFalse(webViewCache.exists())
+        assertTrue(offlineSong.exists())
+    }
 }

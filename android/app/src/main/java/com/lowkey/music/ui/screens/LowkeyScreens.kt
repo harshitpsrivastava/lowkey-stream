@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -24,6 +25,7 @@ import androidx.activity.compose.BackHandler
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.lowkey.music.data.GitHubUpdateChecker
 import com.lowkey.music.data.SponsorBlockRepository
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -59,7 +61,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -150,6 +154,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.flow.SharedFlow
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicReferenceArray
 import kotlin.math.roundToInt
 import coil.compose.AsyncImage
 import com.lowkey.music.adblock.LowkeyShieldEngine
@@ -190,6 +196,25 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+private fun isTrustedYouTubeBridgeUrl(urlString: String?): Boolean {
+    if (urlString.isNullOrBlank()) return false
+    val uri = runCatching { Uri.parse(urlString.trim()) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    if (!uri.userInfo.isNullOrBlank()) return false
+    val host = uri.host?.lowercase(Locale.US).orEmpty()
+    return host == "youtube.com" ||
+        host == "www.youtube.com" ||
+        host == "m.youtube.com" ||
+        host == "youtube-nocookie.com" ||
+        host == "www.youtube-nocookie.com"
+}
+
+private fun isHttpOrHttpsUrl(urlString: String?): Boolean {
+    if (urlString.isNullOrBlank()) return false
+    val scheme = runCatching { Uri.parse(urlString.trim()).scheme?.lowercase(Locale.US) }.getOrNull()
+    return scheme == "http" || scheme == "https"
+}
+
 @Composable
 fun LowkeyAppScreen(
     state: LowkeyUiState,
@@ -197,6 +222,8 @@ fun LowkeyAppScreen(
     onRequestNotificationPermission: () -> Unit,
     onPickLocalAudio: () -> Unit = {},
     onPickLocalFolder: () -> Unit = {},
+    onExportPlaylists: () -> Unit = {},
+    onImportPlaylists: () -> Unit = {},
     voiceSearchState: VoiceSearchState = VoiceSearchState(),
     onStartVoiceSearch: () -> Unit = {},
     onCancelVoiceSearch: () -> Unit = {}
@@ -342,7 +369,13 @@ fun LowkeyAppScreen(
                         )
                         MainTab.LIBRARY -> LibraryTab(state, viewModel)
                         MainTab.LOCAL -> LocalTab(state, viewModel, onPickLocalAudio, onPickLocalFolder)
-                        MainTab.SETTINGS -> SettingsTab(state, viewModel, onRequestNotificationPermission)
+                        MainTab.SETTINGS -> SettingsTab(
+                            state = state,
+                            viewModel = viewModel,
+                            onRequestNotificationPermission = onRequestNotificationPermission,
+                            onExportPlaylists = onExportPlaylists,
+                            onImportPlaylists = onImportPlaylists
+                        )
                     }
                 }
             }
@@ -444,7 +477,16 @@ fun LowkeyAppScreen(
         }
     }
 
-    if (!state.showAppTutorial && state.showProfileDialog) {
+    if (!state.showAppTutorial && state.showSecurityUpgradeNotice) {
+        SecurityUpgradeNoticeDialog(
+            securityPatchMessage = GitHubUpdateChecker.securityPatchNoticeMessage(state.githubUpdateInfo),
+            onExportPlaylists = onExportPlaylists,
+            onOpenReleases = { viewModel.openGitHubReleasesPage() },
+            onDismiss = { viewModel.dismissSecurityUpgradeNotice() }
+        )
+    }
+
+    if (!state.showAppTutorial && !state.showSecurityUpgradeNotice && state.showProfileDialog) {
         var dialogName by remember(state.profileName, state.showProfileDialog) { mutableStateOf(state.profileName) }
         AlertDialog(
             onDismissRequest = { viewModel.dismissProfilePrompt() },
@@ -494,6 +536,7 @@ fun LowkeyAppScreen(
     val pendingUpdate = state.githubUpdateInfo
     if (
         !state.showAppTutorial &&
+        !state.showSecurityUpgradeNotice &&
         !state.showProfileDialog &&
         state.showUpdateReminderDialog &&
         pendingUpdate?.updateAvailable == true
@@ -556,7 +599,7 @@ fun LowkeyAppScreen(
                     if (apkAsset != null) {
                         val sizeMb = apkAsset.sizeBytes / (1024f * 1024f)
                         Text(
-                            text = String.format("Package: %s (%.1f MB)", apkAsset.name, sizeMb),
+                            text = String.format(Locale.US, "Package: %s (%.1f MB)", apkAsset.name, sizeMb),
                             color = LowkeyMuted,
                             fontSize = 11.sp
                         )
@@ -649,6 +692,141 @@ fun LowkeyAppScreen(
             }
         )
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SecurityUpgradeNoticeDialog(
+    securityPatchMessage: String?,
+    onExportPlaylists: () -> Unit,
+    onOpenReleases: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = LowkeySurface,
+        titleContentColor = LowkeyText,
+        textContentColor = LowkeyMuted,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = LowkeyLime.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, LowkeyLime),
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Shield,
+                            contentDescription = null,
+                            tint = LowkeyLime,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "Important Security Upgrade Coming",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Lowkey is open source, so the next major update (v1.5.0) switches to a private release signing key to protect updates.",
+                    color = LowkeyMuted,
+                    fontSize = 13.sp
+                )
+                if (!securityPatchMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = LowkeyLime.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, LowkeyLime),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.SystemUpdate,
+                                contentDescription = null,
+                                tint = LowkeyLime,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = securityPatchMessage,
+                                color = LowkeyText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = LowkeyCard,
+                    border = BorderStroke(1.dp, LowkeyLine),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "When v1.5.0 releases, Android will require a one-time reinstall:\nExport playlists (JSON) → Uninstall old Lowkey → Install v1.5.0 from GitHub Releases → Import playlists.",
+                        color = LowkeyText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onExportPlaylists,
+                        border = BorderStroke(1.dp, LowkeyLime.copy(alpha = 0.65f)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Export playlists",
+                            color = LowkeyLime,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    TextButton(
+                        onClick = onOpenReleases,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "GitHub Releases",
+                            color = LowkeyIce,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = LowkeyLime,
+                    contentColor = LowkeyOnAccent
+                )
+            ) {
+                Text("Got it", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 @Composable
@@ -1719,7 +1897,9 @@ private fun LocalTab(
 private fun SettingsTab(
     state: LowkeyUiState,
     viewModel: LowkeyViewModel,
-    onRequestNotificationPermission: () -> Unit
+    onRequestNotificationPermission: () -> Unit,
+    onExportPlaylists: () -> Unit = {},
+    onImportPlaylists: () -> Unit = {}
 ) {
     var serverText by remember(state.serverBaseUrl) { mutableStateOf(state.serverBaseUrl) }
     var profileInput by remember(state.profileName) { mutableStateOf(state.profileName) }
@@ -2164,7 +2344,7 @@ private fun SettingsTab(
                                     if (updateInfo.isPrerelease) append(" (preview APK)")
                                     updateInfo.apkAsset?.let { asset ->
                                         val mb = asset.sizeBytes / (1024f * 1024f)
-                                        append(String.format(" · %s (%.1f MB)", asset.name, mb))
+                                        append(String.format(Locale.US, " · %s (%.1f MB)", asset.name, mb))
                                     }
                                 } else {
                                     append("No tagged GitHub release published yet")
@@ -2311,11 +2491,29 @@ private fun SettingsTab(
                         Text("GitHub Releases", color = LowkeyIce, fontSize = 12.sp)
                     }
                 }
-                Text(
-                    text = "v1.3.1+ APKs share a unified signing key across local & GitHub builds. If switching from an older build shows a package conflict, uninstall the old test app once.",
-                    color = LowkeyMuted,
-                    fontSize = 10.sp
-                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = LowkeyCard,
+                    border = BorderStroke(1.dp, LowkeyLine),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "Upcoming v1.5.0 private signing key",
+                            color = LowkeyIce,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "v1.4.2 keeps the current signing key so updates install seamlessly. When v1.5.0 switches to a private release key, Android will require a one-time reinstall: Export playlists (JSON) → Uninstall old Lowkey → Install v1.5.0 from GitHub Releases → Import playlists.",
+                            color = LowkeyMuted,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
             }
         }
 
@@ -2344,44 +2542,75 @@ private fun SettingsTab(
                 border = BorderStroke(1.dp, LowkeyLine),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = LowkeyCard,
-                        border = BorderStroke(1.dp, LowkeyLine),
-                        modifier = Modifier.size(36.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Storage, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = LowkeyCard,
+                            border = BorderStroke(1.dp, LowkeyLine),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Storage, contentDescription = null, tint = LowkeyLime, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Storage & cache", color = LowkeyText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(subtitle, color = LowkeyMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                text = "Update APKs auto-delete after install. Playlists & offline downloads stay safe.",
+                                color = LowkeyMuted,
+                                fontSize = 10.sp
+                            )
+                        }
+                        Button(
+                            onClick = { viewModel.clearAppCache() },
+                            enabled = !state.isClearingCache && (usage?.totalBytes ?: 0L) > 0L,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = LowkeyCard,
+                                contentColor = LowkeyText
+                            )
+                        ) {
+                            Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(if (state.isClearingCache) "Clearing…" else "Clear", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Storage & cache", color = LowkeyText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        Text(subtitle, color = LowkeyMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            text = "Update APKs auto-delete after install. Playlists & offline downloads stay safe.",
-                            color = LowkeyMuted,
-                            fontSize = 10.sp
-                        )
-                    }
-                    Button(
-                        onClick = { viewModel.clearAppCache() },
-                        enabled = !state.isClearingCache && (usage?.totalBytes ?: 0L) > 0L,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = LowkeyCard,
-                            contentColor = LowkeyText
-                        )
+                    HorizontalDivider(color = LowkeyLine, thickness = 1.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(if (state.isClearingCache) "Clearing…" else "Clear", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Playlist backup (JSON)",
+                            color = LowkeyMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(
+                                onClick = onExportPlaylists,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("Export", color = LowkeyLime, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(
+                                onClick = onImportPlaylists,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("Import", color = LowkeyIce, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }
@@ -2495,6 +2724,13 @@ private fun applyRendererImportance(webView: WebView) {
     }
 }
 
+private fun removeDocumentStartShield(handler: ScriptHandler?) {
+    if (handler == null) return
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+        runCatching { handler.remove() }
+    }
+}
+
 private fun installDocumentStartShield(
     webView: WebView,
     shieldConfig: ShieldConfig,
@@ -2503,7 +2739,7 @@ private fun installDocumentStartShield(
     previousHandler: ScriptHandler?,
     includeEmbedChromeMask: Boolean = false
 ): ScriptHandler? {
-    runCatching { previousHandler?.remove() }
+    removeDocumentStartShield(previousHandler)
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
         return null
     }
@@ -2524,6 +2760,7 @@ private class NonInteractivePlayerWebView(context: Context) : WebView(context) {
     var keepAliveInBackground: Boolean = true
     override fun onTouchEvent(event: MotionEvent?): Boolean = false
     override fun onInterceptTouchEvent(ev: MotionEvent?): Boolean = false
+    override fun performClick(): Boolean = false
     override fun onWindowVisibilityChanged(visibility: Int) {
         if (keepAliveInBackground && visibility != View.VISIBLE) {
             super.onWindowVisibilityChanged(View.VISIBLE)
@@ -2541,6 +2778,7 @@ private fun UnifiedYouTubeWebViewStage(
     shouldPreCueShadow: Boolean,
     shieldConfig: ShieldConfig,
     initialVolume: Float,
+    modifier: Modifier = Modifier,
     autoPlay: Boolean = true,
     startSeconds: Int = 0,
     isVideoEnabled: Boolean,
@@ -2551,13 +2789,15 @@ private fun UnifiedYouTubeWebViewStage(
     onRequestBlocked: () -> Unit,
     onProgress: (Long, Long, Boolean) -> Unit,
     onEnded: () -> Unit,
-    onEmbedRestricted: () -> Unit,
-    modifier: Modifier = Modifier
+    onEmbedRestricted: () -> Unit
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val isLowRamDevice = remember(context) {
         (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+    }
+    val isDebugBuild = remember(context) {
+        (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     }
     val deckCount = if (isLowRamDevice) 1 else 2
 
@@ -2572,6 +2812,7 @@ private fun UnifiedYouTubeWebViewStage(
 
     val deckRefs = remember { arrayOfNulls<NonInteractivePlayerWebView>(2) }
     val deckVideoIds = remember { arrayOfNulls<String>(2) }
+    val deckLastUrls = remember { AtomicReferenceArray<String?>(2) }
     val deckNeedsRewind = remember { booleanArrayOf(false, false) }
     val docHandlers = remember { arrayOfNulls<ScriptHandler>(2) }
     var activeSlot by remember { mutableIntStateOf(0) }
@@ -2646,7 +2887,7 @@ private fun UnifiedYouTubeWebViewStage(
         val otherSlot = 1 - curSlot
         val prewarmedWv = if (deckCount > 1) deckRefs[otherSlot] else null
         if (prewarmedWv != null && deckVideoIds[otherSlot] == video.videoId) {
-            Log.d("LowkeyYT", "Pre-warm HIT deck=$otherSlot vid=${video.videoId}")
+            if (isDebugBuild) Log.d("LowkeyYT", "Pre-warm HIT deck=$otherSlot vid=${video.videoId}")
             // Smooth ~200 ms crossfade handoff: fade out Deck A while promoting warmed Deck B.
             deckNeedsRewind[curSlot] = true
             curWv.evaluateJavascript(
@@ -2678,7 +2919,9 @@ private fun UnifiedYouTubeWebViewStage(
             """.trimIndent()
             prewarmedWv.evaluateJavascript(promoteJs, null)
         } else {
-            Log.d("LowkeyYT", "Pre-warm MISS curDeck=$curSlot vid=${video.videoId} (warmed=${deckVideoIds[otherSlot]})")
+            if (isDebugBuild) {
+                Log.d("LowkeyYT", "Pre-warm MISS curDeck=$curSlot vid=${video.videoId} (warmed=${deckVideoIds[otherSlot]})")
+            }
             deckVideoIds[curSlot] = video.videoId
             deckNeedsRewind[curSlot] = true
             curWv.evaluateJavascript(
@@ -2691,6 +2934,7 @@ private fun UnifiedYouTubeWebViewStage(
                 autoPlay = autoPlay,
                 startSeconds = startSeconds
             )
+            deckLastUrls.set(curSlot, embedUrl)
             curWv.loadUrl(embedUrl, mapOf("Referer" to LowkeyShieldEngine.EMBED_REFERER))
         }
     }
@@ -2718,6 +2962,7 @@ private fun UnifiedYouTubeWebViewStage(
                 "window.__lowkeySetPrewarming && window.__lowkeySetPrewarming(true);",
                 null
             )
+            deckLastUrls.set(shadowSlot, warmUrl)
             shadowWv.loadUrl(warmUrl, mapOf("Referer" to LowkeyShieldEngine.EMBED_REFERER))
         } else if (deckNeedsRewind[shadowSlot]) {
             // Reused deck in Repeat All (e.g. 2-song queue A -> B -> A): rewind back to t = 0 cleanly.
@@ -2755,7 +3000,7 @@ private fun UnifiedYouTubeWebViewStage(
         if (deckVideoIds[shadowSlot] != targetNext.videoId || shadowReadyVideoId != targetNext.videoId) return@LaunchedEffect
         if (lastPreCuedVideoId == targetNext.videoId) return@LaunchedEffect
         lastPreCuedVideoId = targetNext.videoId
-        Log.d("LowkeyYT", "Shadow pre-cue vid=${targetNext.videoId} on deck=$shadowSlot")
+        if (isDebugBuild) Log.d("LowkeyYT", "Shadow pre-cue vid=${targetNext.videoId} on deck=$shadowSlot")
         shadowWv.evaluateJavascript("window.__lowkeyPreCueShadow && window.__lowkeyPreCueShadow();", null)
     }
 
@@ -2814,6 +3059,8 @@ private fun UnifiedYouTubeWebViewStage(
                             isClickable = false
                             setBackgroundColor(android.graphics.Color.BLACK)
                             settings.javaScriptEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
                             settings.mediaPlaybackRequiresUserGesture = false
                             settings.domStorageEnabled = true
                             settings.useWideViewPort = true
@@ -2832,8 +3079,9 @@ private fun UnifiedYouTubeWebViewStage(
                                         rectH: Int
                                     ) {
                                         if (slot != latestActiveSlot) return
+                                        if (!isTrustedYouTubeBridgeUrl(deckLastUrls.get(slot))) return
                                         val now = System.currentTimeMillis()
-                                        if (now - lastProgressLogMs >= 2500L) {
+                                        if (isDebugBuild && now - lastProgressLogMs >= 2500L) {
                                             lastProgressLogMs = now
                                             Log.d(
                                                 "LowkeyYT",
@@ -2841,6 +3089,9 @@ private fun UnifiedYouTubeWebViewStage(
                                             )
                                         }
                                         post {
+                                            if (slot != latestActiveSlot) return@post
+                                            val liveUrl = this@apply.url?.takeIf { it.isNotBlank() } ?: deckLastUrls.get(slot)
+                                            if (!isTrustedYouTubeBridgeUrl(liveUrl)) return@post
                                             latestOnProgress(
                                                 (currentSec * 1000.0).toLong(),
                                                 (durationSec * 1000.0).toLong(),
@@ -2852,13 +3103,25 @@ private fun UnifiedYouTubeWebViewStage(
                                     @JavascriptInterface
                                     fun onEnded() {
                                         if (slot != latestActiveSlot) return
-                                        post { latestOnEnded() }
+                                        if (!isTrustedYouTubeBridgeUrl(deckLastUrls.get(slot))) return
+                                        post {
+                                            if (slot != latestActiveSlot) return@post
+                                            val liveUrl = this@apply.url?.takeIf { it.isNotBlank() } ?: deckLastUrls.get(slot)
+                                            if (!isTrustedYouTubeBridgeUrl(liveUrl)) return@post
+                                            latestOnEnded()
+                                        }
                                     }
 
                                     @JavascriptInterface
                                     fun onEmbedRestricted() {
                                         if (slot != latestActiveSlot) return
-                                        post { latestOnEmbedRestricted() }
+                                        if (!isTrustedYouTubeBridgeUrl(deckLastUrls.get(slot))) return
+                                        post {
+                                            if (slot != latestActiveSlot) return@post
+                                            val liveUrl = this@apply.url?.takeIf { it.isNotBlank() } ?: deckLastUrls.get(slot)
+                                            if (!isTrustedYouTubeBridgeUrl(liveUrl)) return@post
+                                            latestOnEmbedRestricted()
+                                        }
                                     }
                                 },
                                 "LowkeyBridge"
@@ -2869,9 +3132,11 @@ private fun UnifiedYouTubeWebViewStage(
                             )
                             webChromeClient = object : WebChromeClient() {
                                 override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                                    val msg = consoleMessage?.message().orEmpty()
-                                    if (msg.contains("error", ignoreCase = true) || msg.contains("lowkey", ignoreCase = true)) {
-                                        Log.d("LowkeyYT", "JS[$slot]: $msg")
+                                    if (isDebugBuild) {
+                                        val msg = consoleMessage?.message().orEmpty()
+                                        if (msg.contains("error", ignoreCase = true) || msg.contains("lowkey", ignoreCase = true)) {
+                                            Log.d("LowkeyYT", "JS[$slot]: $msg")
+                                        }
                                     }
                                     return super.onConsoleMessage(consoleMessage)
                                 }
@@ -2920,11 +3185,13 @@ private fun UnifiedYouTubeWebViewStage(
 
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     super.onPageStarted(view, url, favicon)
+                                    deckLastUrls.set(slot, url)
                                     injectDeckScripts(view, slot != latestActiveSlot)
                                 }
 
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
+                                    deckLastUrls.set(slot, url)
                                     val isShadow = slot != latestActiveSlot
                                     injectDeckScripts(view, isShadow)
                                     if (isShadow) {
@@ -2956,10 +3223,11 @@ private fun UnifiedYouTubeWebViewStage(
                         }
                     },
                     onRelease = { wv ->
-                        runCatching { docHandlers[slot]?.remove() }
+                        removeDocumentStartShield(docHandlers[slot])
                         docHandlers[slot] = null
                         deckRefs[slot] = null
                         deckVideoIds[slot] = null
+                        deckLastUrls.set(slot, null)
                         (wv as? NonInteractivePlayerWebView)?.keepAliveInBackground = false
                         wv.stopLoading()
                         wv.loadUrl("about:blank")
@@ -3217,6 +3485,8 @@ private fun LowkeyShieldBrowserOverlay(
                             isClickable = true
                             setBackgroundColor(android.graphics.Color.BLACK)
                             settings.javaScriptEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
                             settings.mediaPlaybackRequiresUserGesture = false
                             settings.domStorageEnabled = true
                             settings.useWideViewPort = true
@@ -3225,8 +3495,11 @@ private fun LowkeyShieldBrowserOverlay(
                                 object {
                                     @JavascriptInterface
                                     fun onBrowserState(title: String, url: String, playing: Boolean) {
+                                        if (url.isNotBlank() && !LowkeyShieldEngine.isSafeBrowserUrl(url)) return
                                         post {
-                                            if (url.isNotBlank()) currentUrl = url
+                                            val effectiveUrl = url.takeIf { it.isNotBlank() } ?: this@apply.url.orEmpty()
+                                            if (!LowkeyShieldEngine.isSafeBrowserUrl(effectiveUrl)) return@post
+                                            currentUrl = effectiveUrl
                                             canGoBack = canGoBack()
                                             canGoForward = canGoForward()
                                             latestOnBrowserState(title, playing)
@@ -3271,7 +3544,7 @@ private fun LowkeyShieldBrowserOverlay(
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                     super.onPageStarted(view, url, favicon)
                                     pageLoading = true
-                                    if (!url.isNullOrBlank()) currentUrl = url
+                                    if (!url.isNullOrBlank() && LowkeyShieldEngine.isSafeBrowserUrl(url)) currentUrl = url
                                     canGoBack = view?.canGoBack() == true
                                     canGoForward = view?.canGoForward() == true
                                     val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(isEmulatorDevice)
@@ -3284,7 +3557,7 @@ private fun LowkeyShieldBrowserOverlay(
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
                                     pageLoading = false
-                                    if (!url.isNullOrBlank()) currentUrl = url
+                                    if (!url.isNullOrBlank() && LowkeyShieldEngine.isSafeBrowserUrl(url)) currentUrl = url
                                     canGoBack = view?.canGoBack() == true
                                     canGoForward = view?.canGoForward() == true
                                     val codecJs = LowkeyShieldEngine.buildCodecPreferenceScript(isEmulatorDevice)
@@ -3304,7 +3577,7 @@ private fun LowkeyShieldBrowserOverlay(
                         }
                     },
                     onRelease = { wv ->
-                        runCatching { docStartScriptHandler?.remove() }
+                        removeDocumentStartShield(docStartScriptHandler)
                         docStartScriptHandler = null
                         (wv as? RestrictedBrowserWebView)?.keepAliveInBackground = false
                         wv.stopLoading()

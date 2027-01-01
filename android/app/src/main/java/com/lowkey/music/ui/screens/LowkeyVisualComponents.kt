@@ -774,9 +774,9 @@ fun PlaylistCollageArt(
 @Composable
 fun WebMixCard(
     mix: PlaylistMix,
+    modifier: Modifier = Modifier,
     collageUrls: List<String> = emptyList(),
     isDeleteReady: Boolean = false,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongPress: () -> Unit = {},
     onDelete: () -> Unit = {}
@@ -1867,7 +1867,7 @@ fun WebExpandedPlayerOverlay(
                             positionNumber = idx + 1,
                             isActive = isActive,
                             isDragging = isDragging,
-                            dragModifier = Modifier
+                            dragHandleModifier = Modifier
                                 .onGloballyPositioned { handleCoords = it }
                                 .pointerInput(rowKey, queueListState) {
                                     fun screenY(localPos: Offset): Float =
@@ -2334,7 +2334,7 @@ private fun EditableQueueEntryRow(
     positionNumber: Int,
     isActive: Boolean,
     isDragging: Boolean,
-    dragModifier: Modifier,
+    dragHandleModifier: Modifier,
     onPlay: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
@@ -2389,7 +2389,7 @@ private fun EditableQueueEntryRow(
                 modifier = Modifier
                     .size(width = 40.dp, height = 44.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .then(dragModifier),
+                    .then(dragHandleModifier),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

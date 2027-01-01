@@ -29,4 +29,27 @@ class VoiceSearchHelperTest {
         assertTrue(VoiceSearchHelpers.mapErrorMessage(SpeechRecognizer.ERROR_NO_MATCH).isNotBlank())
         assertTrue(VoiceSearchHelpers.mapErrorMessage(SpeechRecognizer.ERROR_NETWORK).contains("Network"))
     }
+
+    @Test
+    fun stopTimeoutActionPrefersPartialTranscriptElseSpeechTimeoutError() {
+        assertEquals(4_000L, VoiceSearchHelpers.STOP_PROCESSING_TIMEOUT_MS)
+
+        val submit = VoiceSearchHelpers.resolveStopTimeoutAction(
+            partialTranscript = "  Tum Hi Ho  ",
+            canFallbackToSystem = true
+        )
+        assertEquals(VoiceSearchHelpers.StopTimeoutAction.SubmitQuery("Tum Hi Ho"), submit)
+
+        val timeoutError = VoiceSearchHelpers.resolveStopTimeoutAction(
+            partialTranscript = "   ",
+            canFallbackToSystem = true
+        )
+        assertEquals(
+            VoiceSearchHelpers.StopTimeoutAction.EmitError(
+                message = VoiceSearchHelpers.mapErrorMessage(SpeechRecognizer.ERROR_SPEECH_TIMEOUT),
+                canFallbackToSystem = false
+            ),
+            timeoutError
+        )
+    }
 }

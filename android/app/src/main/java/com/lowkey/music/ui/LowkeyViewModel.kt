@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
+import android.webkit.WebView
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.core.os.bundleOf
@@ -34,6 +36,7 @@ import com.lowkey.music.data.CandidateBucket
 import com.lowkey.music.data.GitHubUpdateChecker
 import com.lowkey.music.data.GitHubUpdateInfo
 import com.lowkey.music.data.ListenEventKind
+import com.lowkey.music.data.PlaylistBackupCodec
 import com.lowkey.music.data.LowkeyPreferences
 import com.lowkey.music.data.OnDeviceTasteEngine
 import com.lowkey.music.data.SongSeedInfo
@@ -102,6 +105,7 @@ data class LowkeyUiState(
     val selectedLocation: RegionPreset = RegionCatalog.byId("IN"),
     val profileName: String = "",
     val showProfileDialog: Boolean = false,
+    val showSecurityUpgradeNotice: Boolean = false,
     val showAppTutorial: Boolean = false,
     val tutorialStepIndex: Int = 0,
     val greetingSlot: GreetingSlot = GreetingSchedule.resolve(),
@@ -142,7 +146,6 @@ data class LowkeyUiState(
     val blockedTrackerCount: Int = 0,
     val enabledPlatformIds: Set<String> = SearchPlatformId.defaultIds,
     val restrictionFreeOnly: Boolean = true,
-    val showPreviewResults: Boolean = false,
     val hiddenPlaylistNames: Set<String> = emptySet(),
     val deleteReadyMixId: String? = null,
     val queue: List<UnifiedSearchEntry> = emptyList(),
@@ -367,6 +370,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 selectedLocation = preset,
                 profileName = savedProfile,
                 showProfileDialog = shouldPromptProfile,
+                showSecurityUpgradeNotice = true,
                 showAppTutorial = shouldShowTutorial,
                 tutorialStepIndex = 0,
                 greetingSlot = GreetingSchedule.resolve(),
@@ -381,7 +385,6 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 shieldConfig = savedShield,
                 enabledPlatformIds = prefs.enabledPlatformIds,
                 restrictionFreeOnly = prefs.restrictionFreeOnly,
-                showPreviewResults = prefs.showPreviewResults,
                 youtubeVideoEnabled = false,
                 preferOpenAudioGapless = prefs.preferOpenAudioGapless,
                 autoUpdateRemindersEnabled = prefs.autoUpdateRemindersEnabled,
@@ -396,7 +399,19 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            val savedOffline = prefs.loadOfflineTracks()
+            val rawOffline = prefs.loadOfflineTracks()
+            val savedOffline = rawOffline.filter { track ->
+                val uriStr = track.streamUrl.trim()
+                if (uriStr.startsWith("file://")) {
+                    val path = runCatching { Uri.parse(uriStr).path }.getOrNull()
+                    !path.isNullOrBlank() && File(path).exists()
+                } else {
+                    true
+                }
+            }
+            if (savedOffline.size != rawOffline.size) {
+                prefs.saveOfflineTracks(savedOffline)
+            }
             val savedLocal = prefs.loadLocalTracks()
             val savedFolders = prefs.loadLocalFolders()
             val savedPlaylists = prefs.loadSavedPlaylists()
@@ -429,21 +444,22 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 emptyList()
             }
             val restoredFromUnified = cleanedUnifiedEntries.isNotEmpty()
-            val remappedUnifiedIndex = if (restoredFromUnified && savedUnified != null) {
-                val origActive = savedUnified.entries.getOrNull(savedUnified.currentIndex)
+            val restoredUnified = savedUnified?.takeIf { restoredFromUnified }
+            val remappedUnifiedIndex = if (restoredUnified != null) {
+                val origActive = restoredUnified.entries.getOrNull(restoredUnified.currentIndex)
                 val exactMatch = origActive?.let { orig -> cleanedUnifiedEntries.indexOfFirst { it.keyId == orig.keyId } } ?: -1
-                if (exactMatch >= 0) exactMatch else savedUnified.currentIndex.coerceIn(0, cleanedUnifiedEntries.lastIndex)
+                if (exactMatch >= 0) exactMatch else restoredUnified.currentIndex.coerceIn(0, cleanedUnifiedEntries.lastIndex)
             } else -1
-            val restoredActiveEntry = if (restoredFromUnified) {
+            val restoredActiveEntry = if (restoredUnified != null) {
                 cleanedUnifiedEntries.getOrNull(remappedUnifiedIndex)
             } else null
 
             _uiState.update { state ->
-                val shouldRestore = state.queue.isEmpty() && restoredFromUnified
+                val shouldRestore = state.queue.isEmpty() && restoredUnified != null
                 val restoredEntries = if (shouldRestore) cleanedUnifiedEntries else state.queue
                 val activeIndex = if (shouldRestore) remappedUnifiedIndex else state.currentQueueIndex
-                val activeName = if (shouldRestore && savedUnified!!.playlistName.isNotBlank()) {
-                    savedUnified.playlistName
+                val activeName = if (shouldRestore && restoredUnified.playlistName.isNotBlank()) {
+                    restoredUnified.playlistName
                 } else {
                     filteredRegionMixes.firstOrNull()?.name.orEmpty()
                 }
@@ -452,7 +468,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 } else {
                     state.activeYouTubeVideo
                 }
-                val restoredPlaylistRows = if (shouldRestore && state.activePlaylistTracks.isEmpty() && savedUnified!!.playlistName.isNotBlank()) {
+                val restoredPlaylistRows = if (shouldRestore && state.activePlaylistTracks.isEmpty() && restoredUnified.playlistName.isNotBlank()) {
                     cleanedUnifiedEntries
                 } else {
                     state.activePlaylistTracks
@@ -474,12 +490,12 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                     currentQueueIndex = activeIndex,
                     activeYouTubeVideo = restoredYt,
                     youtubeIsPlaying = if (shouldRestore && restoredYt != null) false else state.youtubeIsPlaying,
-                    shuffleEnabled = if (shouldRestore) savedUnified!!.shuffleEnabled else state.shuffleEnabled,
-                    repeatMode = if (shouldRestore) savedUnified!!.repeatMode else state.repeatMode
+                    shuffleEnabled = if (shouldRestore) restoredUnified.shuffleEnabled else state.shuffleEnabled,
+                    repeatMode = if (shouldRestore) restoredUnified.repeatMode else state.repeatMode
                 )
             }
-            if (restoredFromUnified) {
-                val pos = savedUnified!!.positionMs
+            if (restoredUnified != null) {
+                val pos = restoredUnified.positionMs
                 if (restoredActiveEntry is UnifiedSearchEntry.Video) {
                     _progressState.update { it.copy(youtubePositionMs = pos) }
                 } else {
@@ -562,6 +578,25 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
     fun dismissProfilePrompt() {
         prefs.profilePrompted = true
         _uiState.update { it.copy(showProfileDialog = false) }
+    }
+
+    private var appWasStopped = false
+
+    fun onAppStopped(isChangingConfigurations: Boolean) {
+        if (!isChangingConfigurations) {
+            appWasStopped = true
+        }
+    }
+
+    fun onAppStarted() {
+        if (appWasStopped) {
+            appWasStopped = false
+            _uiState.update { it.copy(showSecurityUpgradeNotice = true) }
+        }
+    }
+
+    fun dismissSecurityUpgradeNotice() {
+        _uiState.update { it.copy(showSecurityUpgradeNotice = false) }
     }
 
     private fun previewTabForTutorialStep(stepIndex: Int): MainTab {
@@ -705,6 +740,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 when (reason) {
                     Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> flushOutgoingTrackedEntry(isNaturalEnd = true)
                     Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> flushOutgoingTrackedEntry(isNaturalEnd = false)
+                    else -> Unit
                 }
                 if (_uiState.value.youtubeVideoEnabled &&
                     (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
@@ -1218,6 +1254,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (sec: SecurityException) {
+                Log.w("LowkeyVM", "Permission denied scanning local folder: $label", sec)
                 _uiState.update {
                     it.copy(
                         scanningFolders = activeFolderScans.decrementAndGet() > 0,
@@ -1225,7 +1262,8 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
                 return@launch
-            } catch (_: Exception) {
+            } catch (err: Exception) {
+                Log.w("LowkeyVM", "Failed to scan local folder: $label", err)
                 _uiState.update {
                     it.copy(
                         scanningFolders = activeFolderScans.decrementAndGet() > 0,
@@ -1285,9 +1323,11 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                     resultsByUri[folder.treeUri] = repo.scanLocalFolderAudio(uri)
                 } catch (cancel: kotlinx.coroutines.CancellationException) {
                     throw cancel
-                } catch (_: SecurityException) {
+                } catch (sec: SecurityException) {
+                    Log.w("LowkeyVM", "Folder permission revoked while rescanning: ${folder.displayName}", sec)
                     revokedNames.add(folder.displayName)
-                } catch (_: Exception) {
+                } catch (err: Exception) {
+                    Log.w("LowkeyVM", "Transient error rescanning folder: ${folder.displayName}", err)
                     // Keep previously loaded tracks for folders that failed transiently.
                 }
             }
@@ -2513,12 +2553,70 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun toggleShowPreviewResults() {
-        val next = !_uiState.value.showPreviewResults
-        prefs.showPreviewResults = next
-        _uiState.update { it.copy(showPreviewResults = next) }
-        if (_uiState.value.searchQuery.length >= 2) {
-            searchAll(_uiState.value.searchQuery)
+    fun exportPlaylistsToUri(uri: Uri) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val cur = _uiState.value
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = PlaylistBackupCodec.encode(cur.savedPlaylists, cur.playlistCustomizations)
+                    app.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("Could not open export destination.")
+                    cur.savedPlaylists.size
+                }
+            }
+            result.onSuccess { count ->
+                _uiState.update { it.copy(statusMessage = "Exported $count playlists to JSON") }
+            }.onFailure { err ->
+                Log.w("LowkeyVM", "Playlist export failed", err)
+                _uiState.update { it.copy(statusMessage = "Export failed: ${err.message}") }
+            }
+        }
+    }
+
+    fun importPlaylistsFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val maxBytes = 2 * 1024 * 1024
+                    val bytes = app.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            if (out.size() + n > maxBytes) {
+                                throw IllegalArgumentException("Backup file exceeds 2 MB limit.")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    } ?: throw IllegalStateException("Could not read backup file.")
+                    PlaylistBackupCodec.decode(String(bytes, Charsets.UTF_8))
+                }
+            }
+            result.onSuccess { backup ->
+                val cur = _uiState.value
+                val mergedPlaylists = PlaylistBackupCodec.mergePlaylists(cur.savedPlaylists, backup.playlists)
+                val mergedCustom = cur.playlistCustomizations + backup.customizations
+                withContext(Dispatchers.IO) {
+                    prefs.saveSavedPlaylists(mergedPlaylists)
+                    prefs.savePlaylistCustomizations(mergedCustom)
+                }
+                _uiState.update {
+                    it.copy(
+                        savedPlaylists = mergedPlaylists,
+                        playlistCustomizations = mergedCustom,
+                        statusMessage = "Imported ${backup.playlists.size} playlists"
+                    )
+                }
+                warmUpMixCollages()
+            }.onFailure { err ->
+                Log.w("LowkeyVM", "Playlist import failed", err)
+                _uiState.update { it.copy(statusMessage = "Import failed: ${err.message}") }
+            }
         }
     }
 
@@ -2574,6 +2672,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         val gaplessTrack = match.copy(
             provider = if (match.provider.contains("Gapless")) match.provider else "${match.provider} · Gapless"
         )
+        if (hybridVideoOrigins.size > 200) hybridVideoOrigins.clear()
         hybridVideoOrigins[gaplessTrack.id] = vid
         return UnifiedSearchEntry.Audio(gaplessTrack)
     }
@@ -2600,6 +2699,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                 val gaplessTrack = match.copy(
                     provider = if (match.provider.contains("Gapless")) match.provider else "${match.provider} · Gapless"
                 )
+                if (hybridVideoOrigins.size > 200) hybridVideoOrigins.clear()
                 hybridVideoOrigins[gaplessTrack.id] = entry.video
                 _uiState.update { latest ->
                     val existing = latest.queue.getOrNull(targetIdx) as? UnifiedSearchEntry.Video
@@ -3987,6 +4087,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                         app.startService(
                             Intent(app, PlaybackService::class.java).apply {
                                 action = PlaybackService.ACTION_CLEAR_YOUTUBE
+                                putExtra(PlaybackService.EXTRA_INTERNAL_TOKEN, PlaybackService.INTERNAL_TOKEN)
                             }
                         )
                     }
@@ -4024,6 +4125,7 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
             runCatching {
                 val intent = Intent(app, PlaybackService::class.java).apply {
                     action = PlaybackService.ACTION_SYNC_YOUTUBE
+                    putExtra(PlaybackService.EXTRA_INTERNAL_TOKEN, PlaybackService.INTERNAL_TOKEN)
                     putExtras(args)
                 }
                 if (playing) {
@@ -4320,8 +4422,23 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _uiState.update { it.copy(isClearingCache = true) }
             val app = getApplication<Application>()
+            val beforeBytes = withContext(Dispatchers.IO) {
+                AppStorageCleaner.measureCacheUsage(app).totalBytes
+            }
+            val webViewCleared = withContext(Dispatchers.Main) {
+                runCatching {
+                    val tempWebView = WebView(app)
+                    try {
+                        tempWebView.clearCache(true)
+                    } finally {
+                        tempWebView.destroy()
+                    }
+                    true
+                }.onFailure { err ->
+                    Log.w("LowkeyVM", "Failed to clear WebView cache via WebView API", err)
+                }.getOrDefault(false)
+            }
             val (freedBytes, afterSummary, pendingCleared) = withContext(Dispatchers.IO) {
-                val beforeBytes = AppStorageCleaner.measureCacheUsage(app).totalBytes
                 val coilCleared = runCatching {
                     val diskCache = Coil.imageLoader(app).diskCache
                     if (diskCache != null) {
@@ -4332,7 +4449,11 @@ class LowkeyViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }.getOrDefault(false)
                 MediaCacheProvider.releaseAndClear(app)
-                AppStorageCleaner.clearDisposableCacheDirs(app, includeImageCacheDir = !coilCleared)
+                AppStorageCleaner.clearDisposableCacheDirs(
+                    app,
+                    includeImageCacheDir = !coilCleared,
+                    includeWebViewCacheDir = !webViewCleared
+                )
                 val after = AppStorageCleaner.measureCacheUsage(app)
                 val freed = (beforeBytes - after.totalBytes).coerceAtLeast(0L)
                 val pendingPath = _uiState.value.downloadedUpdateApkPath

@@ -188,6 +188,33 @@ object GitHubUpdateChecker {
         return key.isNotBlank() && key != dismissedVersionKey.trim()
     }
 
+    fun securityPatchNoticeMessage(info: GitHubUpdateInfo?): String? {
+        if (info == null || !info.updateAvailable) return null
+        val mainLabel = info.mainVersionName?.trim()?.takeIf { it.isNotEmpty() }?.let { raw ->
+            val version = if (raw.startsWith("v", ignoreCase = true)) raw else "v$raw"
+            val code = info.mainVersionCode
+            if (code != null && code > info.currentVersionCode && compareSemver(raw, info.currentVersionName) == 0) {
+                "$version build $code"
+            } else {
+                version
+            }
+        }
+        val mainCodeLabel = info.mainVersionCode?.takeIf { it > info.currentVersionCode }?.let { "build $it" }
+        val releaseLabel = info.latestReleaseTag?.trim()?.takeIf { it.isNotEmpty() }
+        val newerReleaseLabel = releaseLabel?.takeIf { compareSemver(it, info.currentVersionName) > 0 }
+        val commitLabel = info.mainCommitSha?.trim()?.takeIf { it.isNotEmpty() }?.let { "main $it" }
+        val latestLabel = when (info.updateSource) {
+            "main" -> mainLabel ?: mainCodeLabel ?: commitLabel ?: newerReleaseLabel
+            "release" -> newerReleaseLabel ?: releaseLabel ?: mainLabel ?: mainCodeLabel ?: commitLabel
+            else -> newerReleaseLabel ?: releaseLabel ?: mainLabel ?: mainCodeLabel ?: commitLabel
+        }
+        return if (latestLabel != null) {
+            "Update available ($latestLabel): Please update the app with the security patch."
+        } else {
+            "Update available: Please update the app with the security patch."
+        }
+    }
+
     fun compareSemver(remote: String?, current: String?): Int {
         val r = extractSemverParts(remote) ?: return 0
         val c = extractSemverParts(current) ?: return 0
@@ -298,14 +325,27 @@ object GitHubUpdateChecker {
         }
     }
 
+    private val ALLOWED_DOWNLOAD_HOSTS = setOf(
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com"
+    )
+
+    private fun isAllowedApkDownloadUri(uri: URI?): Boolean {
+        if (uri == null) return false
+        if (uri.scheme?.lowercase() != "https" || !uri.userInfo.isNullOrBlank()) return false
+        val host = uri.host?.lowercase()?.trim().orEmpty()
+        return host in ALLOWED_DOWNLOAD_HOSTS
+    }
+
     suspend fun downloadApkUpdate(
         context: Context,
         asset: GitHubReleaseAsset,
         onProgress: (Float?) -> Unit
     ): File = withContext(Dispatchers.IO) {
-        val parsed = runCatching { URI(asset.downloadUrl.trim()) }.getOrNull()
-        if (parsed?.scheme?.lowercase() != "https" || !parsed.userInfo.isNullOrBlank() || parsed.host.isNullOrBlank()) {
-            throw IllegalArgumentException("Update asset URL must be a valid HTTPS download link.")
+        var currentUri = runCatching { URI(asset.downloadUrl.trim()) }.getOrNull()
+        if (!isAllowedApkDownloadUri(currentUri)) {
+            throw IllegalArgumentException("Update asset URL must be an HTTPS GitHub release download link.")
         }
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
         val safeName = asset.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "lowkey-update.apk" }
@@ -313,21 +353,42 @@ object GitHubUpdateChecker {
         val tmpFile = File(updatesDir, "$safeName.part")
         if (tmpFile.exists()) tmpFile.delete()
 
-        val conn = (parsed.toURL().openConnection() as? HttpURLConnection
-            ?: throw IllegalStateException("Unsupported update download connection")).apply {
-            connectTimeout = 15_000
-            readTimeout = 45_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "LowkeyMusicAndroid/$REPO_NAME")
-        }
+        var conn: HttpURLConnection? = null
         try {
-            if (conn.responseCode !in 200..299) {
-                throw IllegalStateException("GitHub download failed (HTTP ${conn.responseCode})")
+            var redirects = 0
+            while (true) {
+                val activeUri = currentUri ?: throw IllegalStateException("Invalid redirect target.")
+                if (!isAllowedApkDownloadUri(activeUri)) {
+                    throw IllegalStateException("Blocked redirect to untrusted update host: ${activeUri.host}")
+                }
+                val nextConn = (activeUri.toURL().openConnection() as? HttpURLConnection
+                    ?: throw IllegalStateException("Unsupported update download connection")).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 45_000
+                    instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", "LowkeyMusicAndroid/$REPO_NAME")
+                }
+                conn = nextConn
+                val code = nextConn.responseCode
+                if (code in setOf(301, 302, 303, 307, 308)) {
+                    if (redirects >= 5) throw IllegalStateException("Too many update redirects.")
+                    val location = nextConn.getHeaderField("Location").orEmpty().trim()
+                    nextConn.disconnect()
+                    conn = null
+                    currentUri = if (location.isNotBlank()) activeUri.resolve(location) else null
+                    redirects += 1
+                    continue
+                }
+                if (code !in 200..299) {
+                    throw IllegalStateException("GitHub download failed (HTTP $code)")
+                }
+                break
             }
-            val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: asset.sizeBytes
+            val activeConn = conn ?: throw IllegalStateException("Update connection lost.")
+            val totalBytes = activeConn.contentLengthLong.takeIf { it > 0L } ?: asset.sizeBytes
             var downloaded = 0L
             onProgress(if (totalBytes > 0L) 0f else null)
-            conn.inputStream.use { input ->
+            activeConn.inputStream.use { input ->
                 tmpFile.outputStream().use { output ->
                     val buffer = ByteArray(32 * 1024)
                     while (true) {
@@ -361,7 +422,7 @@ object GitHubUpdateChecker {
             tmpFile.delete()
             throw err
         } finally {
-            conn.disconnect()
+            conn?.disconnect()
         }
     }
 

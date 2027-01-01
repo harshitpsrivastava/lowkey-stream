@@ -35,6 +35,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -249,14 +250,15 @@ class PlaybackService : MediaSessionService() {
                     session: MediaSession,
                     controller: MediaSession.ControllerInfo
                 ): MediaSession.ConnectionResult {
-                    val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                        .buildUpon()
-                        .add(SessionCommand(CMD_SYNC_YOUTUBE, Bundle.EMPTY))
-                        .add(SessionCommand(CMD_CLEAR_YOUTUBE, Bundle.EMPTY))
-                        .add(SessionCommand(CMD_SYNC_AUDIO_SETTINGS, Bundle.EMPTY))
-                        .build()
+                    val builder = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                    if (controller.packageName == packageName) {
+                        builder
+                            .add(SessionCommand(CMD_SYNC_YOUTUBE, Bundle.EMPTY))
+                            .add(SessionCommand(CMD_CLEAR_YOUTUBE, Bundle.EMPTY))
+                            .add(SessionCommand(CMD_SYNC_AUDIO_SETTINGS, Bundle.EMPTY))
+                    }
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
-                        .setAvailableSessionCommands(sessionCommands)
+                        .setAvailableSessionCommands(builder.build())
                         .build()
                 }
 
@@ -266,6 +268,11 @@ class PlaybackService : MediaSessionService() {
                     customCommand: SessionCommand,
                     args: Bundle
                 ): ListenableFuture<SessionResult> {
+                    if (controller.packageName != packageName) {
+                        return Futures.immediateFuture(
+                            SessionResult(SessionError.ERROR_PERMISSION_DENIED)
+                        )
+                    }
                     when (customCommand.customAction) {
                         CMD_SYNC_YOUTUBE -> {
                             handleSyncYouTubeBundle(args)
@@ -297,20 +304,21 @@ class PlaybackService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_SYNC_YOUTUBE -> {
+                if (!hasValidInternalToken(intent)) return START_NOT_STICKY
                 handleSyncYouTubeBundle(intent.extras ?: Bundle.EMPTY)
                 return START_STICKY
             }
             ACTION_CLEAR_YOUTUBE -> {
+                if (!hasValidInternalToken(intent)) return START_NOT_STICKY
                 handleClearYouTube()
                 return START_NOT_STICKY
             }
-            ACTION_YOUTUBE_CONTROL_BTN -> {
-                val cmd = intent.getStringExtra(EXTRA_CONTROL_CMD).orEmpty()
-                if (cmd.isNotBlank()) dispatchRemoteCommand(cmd)
-                return START_STICKY
-            }
         }
         return super.onStartCommand(intent, flags, startId)
+    }
+
+    private fun hasValidInternalToken(intent: Intent): Boolean {
+        return intent.getStringExtra(EXTRA_INTERNAL_TOKEN) == INTERNAL_TOKEN
     }
 
     private fun handleSyncYouTubeBundle(bundle: Bundle) {
@@ -1034,8 +1042,9 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_AUDIO_ANTI_DISTORTION = "lowkey_audio_anti_distortion"
         const val ACTION_SYNC_YOUTUBE = "com.lowkey.music.action.SYNC_YOUTUBE"
         const val ACTION_CLEAR_YOUTUBE = "com.lowkey.music.action.CLEAR_YOUTUBE"
-        const val ACTION_YOUTUBE_CONTROL_BTN = "com.lowkey.music.action.YOUTUBE_CONTROL_BTN"
         const val ACTION_YOUTUBE_REMOTE_CONTROL = "com.lowkey.music.action.YOUTUBE_REMOTE_CONTROL"
+        const val EXTRA_INTERNAL_TOKEN = "com.lowkey.music.extra.INTERNAL_TOKEN"
+        internal val INTERNAL_TOKEN: String = java.util.UUID.randomUUID().toString()
         const val EXTRA_YT_VIDEO_ID = "lowkey_yt_video_id"
         const val EXTRA_YT_TITLE = "lowkey_yt_title"
         const val EXTRA_YT_ARTIST = "lowkey_yt_artist"

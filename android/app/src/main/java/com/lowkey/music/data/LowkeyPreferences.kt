@@ -254,12 +254,6 @@ class LowkeyPreferences(context: Context) {
             prefs.edit().putBoolean("restriction_free_only", value).apply()
         }
 
-    var showPreviewResults: Boolean
-        get() = false
-        set(value) {
-            prefs.edit().putBoolean("show_preview_results", false).apply()
-        }
-
     var youtubeVideoEnabled: Boolean
         get() = prefs.getBoolean("youtube_video_enabled", false)
         set(value) {

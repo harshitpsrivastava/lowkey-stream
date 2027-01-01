@@ -369,6 +369,110 @@ class LowkeyServerTestCase(unittest.TestCase):
                 with urllib.request.urlopen(spoof_req, timeout=3) as resp:
                     self.assertEqual(resp.status, 200)
             self.assertEqual(captured["origin"], f"http://{server.HOST}:{server.PORT}")
+
+            with mock.patch.object(server, "_search_youtube_public_internal", side_effect=fake_search):
+                order_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/youtube/search?q=kesariya&limit=4",
+                    headers={
+                        "Origin": "http://localhost:3000",
+                        "Host": f"127.0.0.1:{port}",
+                    },
+                )
+                with urllib.request.urlopen(order_req, timeout=3) as resp:
+                    self.assertEqual(resp.status, 200)
+            self.assertEqual(captured["origin"], f"http://127.0.0.1:{port}")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_cross_origin_mutations_rejected_and_local_origin_allowed(self):
+        import urllib.error
+
+        self.assertTrue(server._is_allowed_origin("http://127.0.0.1:8000"))
+        self.assertTrue(server._is_allowed_origin("https://localhost:8443"))
+        self.assertTrue(server._is_allowed_origin("http://[::1]:8000"))
+        self.assertFalse(server._is_allowed_origin(""))
+        self.assertFalse(server._is_allowed_origin("null"))
+        self.assertFalse(server._is_allowed_origin("https://evil.example"))
+        self.assertFalse(server._is_allowed_origin("http://127.0.0.1.evil.example"))
+        self.assertFalse(server._is_allowed_origin("ftp://localhost:8000"))
+        self.assertFalse(server._is_allowed_origin("http://evil@localhost:8000"))
+        self.assertFalse(server._is_allowed_origin("http://localhost:8000/foo"))
+        self.assertFalse(server._is_allowed_origin("http://127.0.0.1:"))
+        self.assertFalse(server._is_allowed_origin("http://localhost:99999"))
+        self.assertFalse(server._is_allowed_origin("http://127.0.0.1:8000?a=1"))
+        self.assertFalse(server._is_allowed_origin("http://127.0.0.1:8000#x"))
+        self.assertFalse(server._is_allowed_origin("http://127.0.0.1:0"))
+        orig_host = server.HOST
+        try:
+            server.HOST = "0.0.0.0"
+            self.assertTrue(server._is_allowed_origin("http://192.168.1.42:8000", host_header="192.168.1.42:8000"))
+            self.assertFalse(server._is_allowed_origin("https://evil.example", host_header="192.168.1.42:8000"))
+        finally:
+            server.HOST = orig_host
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.LowkeyHandler)
+        port = httpd.server_address[1]
+        local_origin = f"http://127.0.0.1:{port}"
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            mutating_cases = [
+                ("POST", "/api/profile", json.dumps({"username": "Mallory"}).encode("utf-8")),
+                ("POST", "/api/search-history", json.dumps({"query": "evil query"}).encode("utf-8")),
+                ("PATCH", "/api/recommendations", json.dumps({"customTitle": "Hijacked"}).encode("utf-8")),
+                ("DELETE", "/api/search-history", None),
+            ]
+            for method, path, body in mutating_cases:
+                headers = {"Origin": "https://evil.example"}
+                if body is not None:
+                    headers["Content-Type"] = "application/json"
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}",
+                    data=body,
+                    headers=headers,
+                    method=method,
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req, timeout=3)
+                try:
+                    self.assertEqual(ctx.exception.code, 403, f"Expected 403 for {method} {path}")
+                    err_payload = json.loads(ctx.exception.read())
+                    self.assertEqual(err_payload, {"error": "Cross-origin request rejected."})
+                finally:
+                    ctx.exception.close()
+
+            # Allowed localhost Origin succeeds on all mutating endpoints.
+            allowed_cases = [
+                ("POST", "/api/profile", json.dumps({"username": "Alice"}).encode("utf-8")),
+                ("POST", "/api/search-history", json.dumps({"query": "local lofi beats"}).encode("utf-8")),
+                ("PATCH", "/api/recommendations", json.dumps({"customTitle": "Local Mix"}).encode("utf-8")),
+                ("DELETE", "/api/search-history", None),
+            ]
+            for method, path, body in allowed_cases:
+                headers = {"Origin": local_origin}
+                if body is not None:
+                    headers["Content-Type"] = "application/json"
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}",
+                    data=body,
+                    headers=headers,
+                    method=method,
+                )
+                with urllib.request.urlopen(req, timeout=3) as resp:
+                    self.assertEqual(resp.status, 200, f"Expected 200 for allowed Origin {method} {path}")
+
+            # Omitted Origin continues to succeed.
+            for method, path, body in allowed_cases:
+                headers = {"Content-Type": "application/json"} if body is not None else {}
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}",
+                    data=body,
+                    headers=headers,
+                    method=method,
+                )
+                with urllib.request.urlopen(req, timeout=3) as resp:
+                    self.assertEqual(resp.status, 200, f"Expected 200 for omitted Origin {method} {path}")
         finally:
             httpd.shutdown()
             httpd.server_close()

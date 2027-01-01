@@ -73,7 +73,8 @@ def main():
     print(f"Open locally on PC:           {local_url}", flush=True)
     if args.lan:
         lan_ip = detect_lan_ip()
-        print(f"Optional Android PC URL:      http://{lan_ip}:{chosen_port}", flush=True)
+        print(f"Optional Web LAN URL:         http://{lan_ip}:{chosen_port}", flush=True)
+        print("Android USB PC sync (HTTPS-safe): adb reverse tcp:{0} tcp:{0}  ->  http://127.0.0.1:{0}".format(chosen_port), flush=True)
 
     if not args.no_browser:
         threading.Timer(0.9, lambda: webbrowser.open(local_url)).start()

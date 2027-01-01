@@ -117,7 +117,7 @@ object LowkeyShieldEngine {
         val uri = runCatching { URI(urlString.trim()) }.getOrNull() ?: return false
         if (!uri.userInfo.isNullOrBlank()) return false
         val scheme = uri.scheme?.lowercase(Locale.US).orEmpty()
-        if (scheme != "https" && scheme != "http") return false
+        if (scheme != "https") return false
         val host = uri.host?.lowercase(Locale.US).orEmpty()
         return host == "youtube.com" ||
             host.endsWith(".youtube.com") ||

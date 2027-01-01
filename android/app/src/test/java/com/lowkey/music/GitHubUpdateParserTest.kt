@@ -150,4 +150,109 @@ class GitHubUpdateParserTest {
         assertEquals("", GitHubUpdateChecker.updateIdentityKey(upToDate))
         assertFalse(GitHubUpdateChecker.shouldPromptAutomaticReminder(upToDate, "", autoRemindersEnabled = true))
     }
+
+    @Test
+    fun formatsSecurityPatchNoticeOnlyWhenUpdateAvailable() {
+        assertNull(GitHubUpdateChecker.securityPatchNoticeMessage(null))
+
+        val base = GitHubUpdateInfo(
+            currentVersionName = "1.4.2",
+            currentVersionCode = 12,
+            updateAvailable = false
+        )
+        assertNull(GitHubUpdateChecker.securityPatchNoticeMessage(base))
+
+        assertEquals(
+            "Update available (v1.5.0): Please update the app with the security patch.",
+            GitHubUpdateChecker.securityPatchNoticeMessage(
+                base.copy(updateAvailable = true, latestReleaseTag = "v1.5.0")
+            )
+        )
+        assertEquals(
+            "Update available (v1.5.0): Please update the app with the security patch.",
+            GitHubUpdateChecker.securityPatchNoticeMessage(
+                base.copy(updateAvailable = true, mainVersionName = "1.5.0")
+            )
+        )
+        assertEquals(
+            "Update available (v1.5.0): Please update the app with the security patch.",
+            GitHubUpdateChecker.securityPatchNoticeMessage(
+                base.copy(updateAvailable = true, mainVersionName = "v1.5.0")
+            )
+        )
+        assertEquals(
+            "Update available (main abc1234): Please update the app with the security patch.",
+            GitHubUpdateChecker.securityPatchNoticeMessage(
+                base.copy(updateAvailable = true, mainCommitSha = "abc1234")
+            )
+        )
+        assertEquals(
+            "Update available: Please update the app with the security patch.",
+            GitHubUpdateChecker.securityPatchNoticeMessage(
+                base.copy(updateAvailable = true, latestReleaseTag = "   ", mainVersionName = "", mainCommitSha = null)
+            )
+        )
+        assertEquals(
+            "Update available (v1.5.0): Please update the app with the security patch.",
+            GitHubUpdateChecker.securityPatchNoticeMessage(
+                base.copy(
+                    updateAvailable = true,
+                    updateSource = "main",
+                    latestReleaseTag = "v1.4.1",
+                    mainVersionName = "1.5.0",
+                    mainVersionCode = 13
+                )
+            )
+        )
+        assertEquals(
+            "Update available (v1.4.2 build 13): Please update the app with the security patch.",
+            GitHubUpdateChecker.securityPatchNoticeMessage(
+                base.copy(
+                    updateAvailable = true,
+                    updateSource = "main",
+                    latestReleaseTag = "v1.4.1",
+                    mainVersionName = "1.4.2",
+                    mainVersionCode = 13
+                )
+            )
+        )
+        assertEquals(
+            "Update available (build 13): Please update the app with the security patch.",
+            GitHubUpdateChecker.securityPatchNoticeMessage(
+                base.copy(
+                    updateAvailable = true,
+                    updateSource = "main",
+                    latestReleaseTag = "v1.4.1",
+                    mainVersionName = null,
+                    mainVersionCode = 13,
+                    mainCommitSha = "abc1234"
+                )
+            )
+        )
+        assertEquals(
+            "Update available (main abc1234): Please update the app with the security patch.",
+            GitHubUpdateChecker.securityPatchNoticeMessage(
+                base.copy(
+                    updateAvailable = true,
+                    updateSource = "main",
+                    latestReleaseTag = "v1.4.1",
+                    mainVersionName = null,
+                    mainVersionCode = null,
+                    mainCommitSha = "abc1234"
+                )
+            )
+        )
+        assertEquals(
+            "Update available (v1.5.0): Please update the app with the security patch.",
+            GitHubUpdateChecker.securityPatchNoticeMessage(
+                base.copy(
+                    updateAvailable = true,
+                    updateSource = "release",
+                    latestReleaseTag = "v1.5.0",
+                    mainVersionName = "1.4.2",
+                    mainVersionCode = 12
+                )
+            )
+        )
+    }
 }

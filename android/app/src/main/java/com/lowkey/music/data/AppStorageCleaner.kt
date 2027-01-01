@@ -53,13 +53,20 @@ object AppStorageCleaner {
     }
 
     fun dirSizeBytes(target: File?): Long {
-        if (target == null || !target.exists()) return 0L
-        if (target.isFile) return target.length().coerceAtLeast(0L)
-        var total = 0L
-        target.walkTopDown().forEach { entry ->
-            if (entry.isFile) total += entry.length().coerceAtLeast(0L)
-        }
-        return total
+        if (target == null) return 0L
+        return runCatching {
+            if (!target.exists()) return@runCatching 0L
+            if (target.isFile) return@runCatching target.length().coerceAtLeast(0L)
+            var total = 0L
+            target.walkTopDown()
+                .onFail { _, _ -> /* ignore concurrent cache eviction or unreadable entries */ }
+                .forEach { entry ->
+                    total += runCatching {
+                        if (entry.isFile) entry.length().coerceAtLeast(0L) else 0L
+                    }.getOrDefault(0L)
+                }
+            total
+        }.getOrDefault(0L)
     }
 
     fun formatStorageSize(bytes: Long): String {
@@ -210,13 +217,33 @@ object AppStorageCleaner {
     /**
      * Deletes disposable caches only; never touches files/lowkey_offline, databases, or prefs.
      */
-    fun clearDisposableCacheDirs(context: Context, includeImageCacheDir: Boolean = true) {
-        cleanupSiblingUpdateFiles(File(context.cacheDir, UPDATES_DIR_NAME), keepFiles = emptySet())
+    fun clearDisposableCacheDirs(
+        context: Context,
+        includeImageCacheDir: Boolean = true,
+        includeWebViewCacheDir: Boolean = true
+    ) {
+        clearDisposableCacheDirsInRoots(
+            cacheDir = context.cacheDir,
+            filesDir = context.filesDir,
+            includeImageCacheDir = includeImageCacheDir,
+            includeWebViewCacheDir = includeWebViewCacheDir
+        )
+    }
+
+    fun clearDisposableCacheDirsInRoots(
+        cacheDir: File,
+        filesDir: File,
+        includeImageCacheDir: Boolean = true,
+        includeWebViewCacheDir: Boolean = true
+    ) {
+        cleanupSiblingUpdateFiles(File(cacheDir, UPDATES_DIR_NAME), keepFiles = emptySet())
         if (includeImageCacheDir) {
-            runCatching { File(context.cacheDir, IMAGE_CACHE_DIR_NAME).deleteRecursively() }
+            runCatching { File(cacheDir, IMAGE_CACHE_DIR_NAME).deleteRecursively() }
         }
-        runCatching { File(context.cacheDir, WEBVIEW_CACHE_DIR_NAME).deleteRecursively() }
-        runCatching { File(context.cacheDir, CRASH_REPORTS_DIR_NAME).deleteRecursively() }
-        runCatching { File(context.filesDir, MEDIA_CACHE_DIR_NAME).deleteRecursively() }
+        if (includeWebViewCacheDir) {
+            runCatching { File(cacheDir, WEBVIEW_CACHE_DIR_NAME).deleteRecursively() }
+        }
+        runCatching { File(cacheDir, CRASH_REPORTS_DIR_NAME).deleteRecursively() }
+        runCatching { File(filesDir, MEDIA_CACHE_DIR_NAME).deleteRecursively() }
     }
 }

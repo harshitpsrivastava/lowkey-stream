@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/harshitpsrivastava/lowkey-stream/releases">
-    <img src="https://img.shields.io/badge/Android-v1.4.1%20(Build%2011)-c9ef77?style=for-the-badge&logo=android&logoColor=10110f" alt="Android v1.4.1" />
+    <img src="https://img.shields.io/badge/Android-v1.4.2%20(Build%2012)-c9ef77?style=for-the-badge&logo=android&logoColor=10110f" alt="Android v1.4.2" />
   </a>
   <a href="#web-pwa--python-server">
     <img src="https://img.shields.io/badge/Web%20PWA-v120-141d19?style=for-the-badge&logo=googlechrome&logoColor=c9ef77" alt="Web PWA v120" />
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/harshitpsrivastava/lowkey-stream/releases/tag/v1.4.1">Download Android APK (v1.4.1)</a>
+  <a href="https://github.com/harshitpsrivastava/lowkey-stream/releases/tag/v1.4.2">Download Android APK (v1.4.2)</a>
   &nbsp;&middot;&nbsp;
   <a href="https://github.com/harshitpsrivastava/lowkey-stream/releases">GitHub Releases</a>
   &nbsp;&middot;&nbsp;
@@ -107,9 +107,16 @@ Lowkey brings Creative Commons and public-domain audio catalogs (`Audius`, `Inte
 
 ---
 
-## Tutorial & What's New (`v1.4.0` & `v1.4.1`)
+## Tutorial & What's New (`v1.4.0`–`v1.4.2`)
 
 > You can also replay the updated interactive walkthrough inside the Android app anytime via **Settings → Profile → Replay Tutorial / App Guide**.
+
+### `v1.4.2` — Hardening, Backup Hygiene, Playlist Export/Import & `v1.5.0` Signing Notice
+
+- **Security Hardening (PR 1 / PR 2):** Hardened `PlaybackService` (caller verification on custom/internal commands), tightened WebView bridges (`allowFileAccess`/`allowContentAccess` disabled, trusted HTTPS YouTube host and `http`/`https` URL checks, debug-only `LowkeyYT` logs), enabled HTTPS-only `network_security_config.xml` (localhost/127.0.0.1/10.0.2.2 cleartext allowlist only), and added cross-origin `Origin` checks on mutating `server.py` endpoints.
+- **Auto Backup Hygiene:** Added `backup_rules.xml` and `data_extraction_rules.xml` excluding `cache/`, `lowkey_media_cache/`, `lowkey_offline/`, and `lowkey_storage_prefs.xml` while preserving user profile, settings, playlists, and local folders.
+- **Playlist JSON Export/Import:** Portable backup and restore for your saved playlists so you can move libraries safely across reinstalls and devices.
+- **Upcoming `v1.5.0` Private Release Signing Key Upgrade:** Because `v1.4.2` still uses the shared `lowkey-debug.keystore` so existing users update in place, the next major release (**`v1.5.0`**) will switch to a **private release signing key** to protect future updates. When `v1.5.0` ships, Android will require a one-time reinstall: **Export playlists (JSON) → Uninstall old Lowkey → Reinstall `v1.5.0` from GitHub Releases → Import playlists**.
 
 ### `v1.4.1` — Voice Search, Smooth Playback & Zero-Bloat Storage
 
@@ -175,8 +182,8 @@ See [`pc-server/README.md`](pc-server/README.md) to run an isolated desktop data
 
 ### Native Android (`android/`)
 
-- **Prebuilt APK:** [GitHub Releases (`v1.4.1`)](https://github.com/harshitpsrivastava/lowkey-stream/releases/tag/v1.4.1) (`v1.4.1` &middot; Build `11`, built automatically by CI on tag push) or previous local snapshot [`downloads/lowkey-v1.4.0.apk`](downloads/lowkey-v1.4.0.apk).
-- **Signing &amp; Security Note (`v1.3.1+`):** Debug builds share [`android/app/lowkey-debug.keystore`](android/app/lowkey-debug.keystore) so local builds and GitHub CI releases update in place cleanly. Because debug keystore credentials are public in build config, **only install APKs downloaded directly from `https://github.com/harshitpsrivastava/lowkey-stream` or built locally from source** *(for public release channels outside GitHub CI testing, replace with a private release keystore via repository secrets)*.
+- **Prebuilt APK:** [GitHub Releases (`v1.4.2`)](https://github.com/harshitpsrivastava/lowkey-stream/releases/tag/v1.4.2) (`v1.4.2` &middot; Build `12`, built and published automatically by CI on tag push).
+- **Signing &amp; Security Note (`v1.3.1`–`v1.4.2` &rarr; `v1.5.0`):** Current builds through `v1.4.2` share [`android/app/lowkey-debug.keystore`](android/app/lowkey-debug.keystore) so local builds and GitHub CI releases update in place cleanly. Because debug keystore credentials are public in build config, **only install APKs downloaded directly from `https://github.com/harshitpsrivastava/lowkey-stream` or built locally from source**. Starting with **`v1.5.0`**, official releases will move to a **private release signing key** (requiring a one-time **Export playlists (JSON) &rarr; Uninstall &rarr; Reinstall from GitHub Releases &rarr; Import playlists**).
 
 Requires JDK 17+ and Android SDK Platform 35:
 

@@ -22,6 +22,7 @@ data class SkipSegment(
  */
 object SponsorBlockRepository {
     private val cache = ConcurrentHashMap<String, Pair<Long, List<SkipSegment>>>()
+    private const val MAX_CACHE_ENTRIES = 200
     private const val CACHE_TTL_MS = 30 * 60 * 1000L
     private const val REQUEST_TIMEOUT_MS = 2_500
     private val videoIdRegex = Regex("^[A-Za-z0-9_-]{11}$")
@@ -56,7 +57,7 @@ object SponsorBlockRepository {
                 connectTimeout = REQUEST_TIMEOUT_MS
                 readTimeout = REQUEST_TIMEOUT_MS
                 requestMethod = "GET"
-                setRequestProperty("User-Agent", "LowkeyMusicAndroid/1.3")
+                setRequestProperty("User-Agent", "LowkeyMusicAndroid/1.4")
                 setRequestProperty("Accept", "application/json")
             }
             try {
@@ -73,6 +74,10 @@ object SponsorBlockRepository {
             }
         }.getOrDefault(emptyList())
 
+        if (cache.size > MAX_CACHE_ENTRIES) {
+            cache.entries.removeIf { now - it.value.first >= CACHE_TTL_MS }
+            if (cache.size > MAX_CACHE_ENTRIES) cache.clear()
+        }
         cache[videoId] = now to fetched
         fetched
     }

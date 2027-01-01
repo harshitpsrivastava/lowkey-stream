@@ -1323,6 +1323,48 @@ ALLOWED_STATIC_FILES = frozenset({
 })
 
 
+_LOCAL_ORIGIN_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def _is_valid_origin_url(origin_header):
+    """Return parsed SplitResult when origin_header is a strict http/https origin with no userinfo/path/query/fragment."""
+    raw = (origin_header or "").strip()
+    if not raw:
+        return None
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in ("http", "https"):
+        return None
+    if not parsed.netloc or "@" in parsed.netloc or parsed.username or parsed.password:
+        return None
+    if parsed.path or parsed.query or parsed.fragment:
+        return None
+    if parsed.netloc.endswith(":"):
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is not None and port == 0:
+        return None
+    if not parsed.hostname:
+        return None
+    return parsed
+
+
+def _is_allowed_origin(origin_header, host_header=None):
+    """Return True when origin_header is a strict localhost origin (or same-origin Host when HOST == 0.0.0.0)."""
+    parsed = _is_valid_origin_url(origin_header)
+    if parsed is None:
+        return False
+    if parsed.hostname.lower() in _LOCAL_ORIGIN_HOSTS:
+        return True
+    if HOST == "0.0.0.0" and host_header:
+        parsed_host = _is_valid_origin_url(f"{parsed.scheme}://{host_header.strip()}")
+        if parsed_host is not None and parsed.netloc.lower() == parsed_host.netloc.lower():
+            return True
+    return False
+
+
 def is_allowed_static_path(raw_path):
     """Allow only public web shell assets so server.py, SQLite DBs, and dotfiles are never served."""
     path = urllib.parse.unquote(urllib.parse.urlparse(raw_path or "/").path)
@@ -1352,6 +1394,14 @@ class LowkeyHandler(SimpleHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND, "Not found")
             return
         super().do_HEAD()
+
+    def _reject_cross_origin(self):
+        origin_header = (self.headers.get("Origin") or "").strip()
+        host_header = (self.headers.get("Host") or "").strip()
+        if origin_header and not _is_allowed_origin(origin_header, host_header=host_header):
+            self.send_json(HTTPStatus.FORBIDDEN, {"error": "Cross-origin request rejected."})
+            return True
+        return False
 
     def send_json(self, status, payload):
         body = json.dumps(payload).encode("utf-8")
@@ -1400,21 +1450,18 @@ class LowkeyHandler(SimpleHTTPRequestHandler):
             except ValueError:
                 limit = 8
             embeddable_only = (params.get("embeddable") or ["1"])[0].strip().lower() not in ("0", "false", "no")
-            fallback_origin = f"http://{HOST}:{PORT}"
+            fallback_host = "127.0.0.1" if HOST == "0.0.0.0" else HOST
+            fallback_origin = f"http://{fallback_host}:{PORT}"
+            host_header = (self.headers.get("Host") or "").strip()
             origin_header = (self.headers.get("Origin") or "").strip()
-            parsed_origin = urllib.parse.urlparse(origin_header)
-            if (
-                parsed_origin.scheme in ("http", "https")
-                and (parsed_origin.hostname or "").lower() in ("127.0.0.1", "localhost", "::1")
-            ):
+            if host_header and _is_allowed_origin(f"http://{host_header}"):
+                parsed_host = _is_valid_origin_url(f"http://{host_header}")
+                origin = f"http://{parsed_host.netloc}"
+            elif _is_allowed_origin(origin_header, host_header=host_header):
+                parsed_origin = _is_valid_origin_url(origin_header)
                 origin = f"{parsed_origin.scheme}://{parsed_origin.netloc}"
             else:
-                host_header = (self.headers.get("Host") or "").strip()
-                parsed_host = urllib.parse.urlparse(f"http://{host_header}") if host_header else None
-                if parsed_host and (parsed_host.hostname or "").lower() in ("127.0.0.1", "localhost", "::1"):
-                    origin = f"http://{parsed_host.netloc}"
-                else:
-                    origin = fallback_origin
+                origin = fallback_origin
             try:
                 items, filtered_blocked, filtered_non_music = _search_youtube_public_internal(
                     query,
@@ -1446,6 +1493,8 @@ class LowkeyHandler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
+        if self._reject_cross_origin():
+            return
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/profile":
             try:
@@ -1479,6 +1528,8 @@ class LowkeyHandler(SimpleHTTPRequestHandler):
         self.send_json(HTTPStatus.OK, {"ok": True, **result})
 
     def do_PATCH(self):
+        if self._reject_cross_origin():
+            return
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path != "/api/recommendations":
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown endpoint."})
@@ -1494,6 +1545,8 @@ class LowkeyHandler(SimpleHTTPRequestHandler):
         self.send_json(HTTPStatus.OK, build_recommendations())
 
     def do_DELETE(self):
+        if self._reject_cross_origin():
+            return
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path != "/api/search-history":
             self.send_json(HTTPStatus.NOT_FOUND, {"error": "Unknown endpoint."})

@@ -3,6 +3,8 @@ package com.lowkey.music.voice
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -33,6 +35,27 @@ data class VoiceSearchState(
 object VoiceSearchHelpers {
     private const val MIN_RMS_DB = -2f
     private const val MAX_RMS_DB = 10f
+    const val STOP_PROCESSING_TIMEOUT_MS = 4_000L
+
+    sealed class StopTimeoutAction {
+        data class SubmitQuery(val query: String) : StopTimeoutAction()
+        data class EmitError(val message: String, val canFallbackToSystem: Boolean) : StopTimeoutAction()
+    }
+
+    fun resolveStopTimeoutAction(
+        partialTranscript: String,
+        canFallbackToSystem: Boolean
+    ): StopTimeoutAction {
+        val cleanPartial = partialTranscript.trim()
+        return if (cleanPartial.isNotBlank()) {
+            StopTimeoutAction.SubmitQuery(cleanPartial)
+        } else {
+            StopTimeoutAction.EmitError(
+                message = mapErrorMessage(SpeechRecognizer.ERROR_SPEECH_TIMEOUT),
+                canFallbackToSystem = canFallbackToSystem && shouldOfferSystemFallback(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+            )
+        }
+    }
 
     fun normalizeRmsLevel(rmsDb: Float): Float {
         if (!rmsDb.isFinite()) return 0f
@@ -76,6 +99,8 @@ class VoiceSearchController(
     private val onStateChanged: (VoiceSearchState) -> Unit,
     private val onFinalQuery: (String) -> Unit
 ) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var stopTimeoutRunnable: Runnable? = null
     private var recognizer: SpeechRecognizer? = null
     private var userCancelled = false
     private var lastToggleMs = 0L
@@ -158,6 +183,7 @@ class VoiceSearchController(
             return
         }
         val partial = latestState.partialTranscript.trim()
+        cancelStopTimeout()
         emit(
             latestState.copy(
                 phase = VoiceSearchPhase.PROCESSING,
@@ -172,11 +198,43 @@ class VoiceSearchController(
             } else {
                 cancel()
             }
+            return
         }
+        val timeoutRunnable = Runnable {
+            stopTimeoutRunnable = null
+            if (userCancelled || latestState.phase != VoiceSearchPhase.PROCESSING) return@Runnable
+            val fallbackPartial = latestState.partialTranscript.trim().ifBlank { partial }
+            destroyRecognizer()
+            when (
+                val action = VoiceSearchHelpers.resolveStopTimeoutAction(
+                    partialTranscript = fallbackPartial,
+                    canFallbackToSystem = canFallbackToSystem()
+                )
+            ) {
+                is VoiceSearchHelpers.StopTimeoutAction.SubmitQuery -> {
+                    emit(VoiceSearchState())
+                    onFinalQuery(action.query)
+                }
+                is VoiceSearchHelpers.StopTimeoutAction.EmitError -> {
+                    emit(
+                        VoiceSearchState(
+                            phase = VoiceSearchPhase.ERROR,
+                            partialTranscript = "",
+                            rmsLevel = 0f,
+                            errorMessage = action.message,
+                            canFallbackToSystem = action.canFallbackToSystem
+                        )
+                    )
+                }
+            }
+        }
+        stopTimeoutRunnable = timeoutRunnable
+        mainHandler.postDelayed(timeoutRunnable, VoiceSearchHelpers.STOP_PROCESSING_TIMEOUT_MS)
     }
 
     fun cancel() {
         userCancelled = true
+        cancelStopTimeout()
         destroyRecognizer()
         if (latestState.phase != VoiceSearchPhase.IDLE) {
             emit(VoiceSearchState())
@@ -191,11 +249,18 @@ class VoiceSearchController(
 
     fun release() {
         userCancelled = true
+        cancelStopTimeout()
         destroyRecognizer()
         latestState = VoiceSearchState()
     }
 
+    private fun cancelStopTimeout() {
+        stopTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        stopTimeoutRunnable = null
+    }
+
     private fun destroyRecognizer() {
+        cancelStopTimeout()
         recognizer?.let { sr ->
             runCatching { sr.cancel() }
             runCatching { sr.destroy() }
@@ -242,6 +307,7 @@ class VoiceSearchController(
         }
 
         override fun onError(error: Int) {
+            cancelStopTimeout()
             val wasCancelled = userCancelled
             val fallbackPartial = latestState.partialTranscript.trim()
             destroyRecognizer()
@@ -268,6 +334,7 @@ class VoiceSearchController(
         }
 
         override fun onResults(results: Bundle?) {
+            cancelStopTimeout()
             val wasCancelled = userCancelled
             val best = VoiceSearchHelpers.extractBestTranscript(
                 results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
